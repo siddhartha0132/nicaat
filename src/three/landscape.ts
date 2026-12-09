@@ -65,8 +65,10 @@ const vert = /* glsl */ `
   varying float vH;
   varying vec3 vN;
   varying vec3 vW;
+  varying vec2 vLocal;
   void main() {
     vH = aH;
+    vLocal = position.xz;
     vN = normalize(mat3(modelMatrix) * normal);
     vec4 w = modelMatrix * vec4(position, 1.0);
     vW = w.xyz;
@@ -80,6 +82,8 @@ const frag = /* glsl */ `
   uniform vec3 uLight;
   uniform float uTime;
   uniform float uDim;
+  uniform vec2 uFade;
+  varying vec2 vLocal;
   varying float vH;
   varying vec3 vN;
   varying vec3 vW;
@@ -114,7 +118,10 @@ const frag = /* glsl */ `
     col = mix(col, vec3(0.5, 0.9, 1.0), grid * 0.18);
     // emissive glow in the deepest basins
     col += vec3(0.05, 0.4, 0.45) * smoothstep(0.08, 0.0, vH) * (0.6 + 0.4 * sin(uTime * 2.0));
-    gl_FragColor = vec4(col * uDim, uOpacity);
+    float a = uOpacity;
+    if (uFade.y > 0.0) a *= 1.0 - smoothstep(uFade.x, uFade.y, length(vLocal));
+    if (a < 0.003) discard;
+    gl_FragColor = vec4(col * uDim, a);
     #include <colorspace_fragment>
   }`;
 
@@ -134,7 +141,7 @@ export function makeLandscapeMesh(m: LandscapeMap, res = 180, contours = 18) {
     vertexShader: vert, fragmentShader: frag,
     uniforms: {
       uSize: { value: m.size }, uContours: { value: contours }, uOpacity: { value: 1 },
-      uLight: { value: new THREE.Vector3(0.4, 1, 0.3) }, uTime: { value: 0 }, uDim: { value: 1 },
+      uLight: { value: new THREE.Vector3(0.4, 1, 0.3) }, uTime: { value: 0 }, uDim: { value: 1 }, uFade: { value: new THREE.Vector2(0, 0) },
     },
     side: THREE.DoubleSide,
   });

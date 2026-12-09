@@ -17,10 +17,10 @@ import { glowSprite, radialAlpha, soilMap, soilNormal, vnoise } from '../three/t
 
 function GardenVignette({ position }: { position: [number, number, number] }) {
   const group = useRef<THREE.Group>(null!);
-  const plantA = useMemo(() => makeFlowerPlant(3, 2.0), []);
-  const plantB = useMemo(() => makeFlowerPlant(11, 1.45), []);
-  const grass = useMemo(() => makeGrass(1400, () => {
-    const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 1.9;
+  const plantA = useMemo(() => makeFlowerPlant(3, 1.55), []);
+  const plantB = useMemo(() => makeFlowerPlant(11, 1.15), []);
+  const grass = useMemo(() => makeGrass(1200, () => {
+    const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 1.5;
     return [Math.cos(a) * r, 0, Math.sin(a) * r * 0.8];
   }, '#3d7a35', 0.38), []);
   const mouth = useRef(new THREE.Vector3());
@@ -94,10 +94,10 @@ function GardenVignette({ position }: { position: [number, number, number] }) {
       <primitive object={plantB.group} position={[-0.7, 0, -0.5]} rotation-y={1.2} />
       <primitive object={grass.mesh} />
       <mesh rotation-x={-Math.PI / 2} receiveShadow>
-        <circleGeometry args={[2.2, 48]} />
+        <circleGeometry args={[1.9, 48]} />
         <meshStandardMaterial color="#1b2a17" roughness={1} alphaMap={radialAlpha()} transparent depthWrite={false} />
       </mesh>
-      <BirdActor detail="hero" scale={0.62} onFrame={onFrame} />
+      <BirdActor detail="hero" scale={0.76} onFrame={onFrame} />
       <Sparkles count={40} scale={[3, 2.5, 2]} position={[0, 1.6, 0]} size={2.2} speed={0.3} color="#ffe6a8" opacity={0.8} />
     </group>
   );
@@ -107,13 +107,13 @@ function GardenVignette({ position }: { position: [number, number, number] }) {
 
 function SoilMound() {
   const geo = useMemo(() => {
-    const g = new THREE.CircleGeometry(3.4, 96, 0, Math.PI * 2);
+    const g = new THREE.CircleGeometry(2.7, 96, 0, Math.PI * 2);
     g.rotateX(-Math.PI / 2);
     const p = g.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), z = p.getZ(i);
       const r = Math.hypot(x, z);
-      const edge = smoothstep(3.4, 2.2, r);
+      const edge = smoothstep(2.7, 1.7, r);
       p.setY(i, 0.13 + (vnoise(x * 1.5 + 9, z * 1.5, 1e6) - 0.5) * 0.12 * edge);
     }
     g.computeVertexNormals();
@@ -123,7 +123,7 @@ function SoilMound() {
   const pebbles = useMemo(() => {
     const out: { p: [number, number, number]; s: number; r: number }[] = [];
     for (let i = 0; i < 26; i++) {
-      const a = Math.random() * Math.PI * 2, r = 0.6 + Math.random() * 2.4;
+      const a = Math.random() * Math.PI * 2, r = 0.6 + Math.random() * 1.8;
       out.push({ p: [Math.cos(a) * r, 0.02, Math.sin(a) * r], s: 0.04 + Math.random() * 0.1, r: Math.random() * 3 });
     }
     return out;
@@ -144,10 +144,10 @@ function SoilMound() {
 }
 
 function BeetleVignette({ position }: { position: [number, number, number] }) {
-  const choreo = useMemo(() => rollingChoreo(), []);
+  const choreo = useMemo(() => rollingChoreo(1.15, 0.38), []);
   return (
     <group position={position}>
-      <group scale={0.62}>
+      <group scale={0.8}>
         <SoilMound />
         <BeetleActor ballRadius={0.42} onFrame={choreo} />
       </group>
@@ -160,13 +160,15 @@ function BeetleVignette({ position }: { position: [number, number, number] }) {
 
 function LiveLandscape() {
   const b = benchmarkById('rastrigin');
-  const map = useMemo(() => makeMap(b, 13, 1.6), [b]);
+  const map = useMemo(() => makeMap(b, 16, 1.25), [b]);
   const mesh = useMemo(() => {
     const m = makeLandscapeMesh(map, 140, 14);
     const mat = m.material as THREE.ShaderMaterial;
-    mat.uniforms.uDim.value = 0.42;
-    mat.uniforms.uOpacity.value = 0.85;
+    mat.uniforms.uDim.value = 0.5;
+    mat.uniforms.uOpacity.value = 0.9;
+    mat.uniforms.uFade.value.set(2.6, 6.4); // soft circular island: no hard ribbon edges
     mat.transparent = true;
+    mat.depthWrite = false;
     return m;
   }, [map]);
   const group = useRef<THREE.Group>(null!);
@@ -213,7 +215,7 @@ function LiveLandscape() {
     }
   });
   return (
-    <group ref={group} position={[0, -1.06, -7.8]}>
+    <group ref={group} position={[0, -1.02, -8.5]}>
       <primitive object={mesh} />
       <primitive object={ptsA} />
       <primitive object={ptsD} />
@@ -221,15 +223,21 @@ function LiveLandscape() {
   );
 }
 
+/** Keeps both vignettes framed on any aspect ratio, with a gentle pointer parallax. */
 function CameraRig() {
-  const { camera, pointer } = useThree();
+  const { camera, pointer, size } = useThree();
   const reduced = useReducedMotion();
   useFrame((_, dt) => {
-    if (reduced) return;
-    const tx = pointer.x * 0.4, ty = 1.25 + pointer.y * 0.2;
-    camera.position.x += (tx - camera.position.x) * (1 - Math.exp(-dt * 2));
-    camera.position.y += (ty - camera.position.y) * (1 - Math.exp(-dt * 2));
-    camera.lookAt(0, 0.85, 0);
+    const aspect = size.width / Math.max(1, size.height);
+    const halfFov = THREE.MathUtils.degToRad(20);
+    // keep |x| ≤ 4.4 visible on the z≈2.3 plane where the animals live
+    const zc = THREE.MathUtils.clamp(2.3 + 4.4 / (Math.tan(halfFov) * aspect), 8.4, 14);
+    const k = 1 - Math.exp(-dt * 2);
+    const tx = reduced ? 0 : pointer.x * 0.25, ty = 1.3 + (reduced ? 0 : pointer.y * 0.12);
+    camera.position.x += (tx - camera.position.x) * k;
+    camera.position.y += (ty - camera.position.y) * k;
+    camera.position.z += (zc - camera.position.z) * (reduced ? 1 : k);
+    camera.lookAt(0, 0.5, 0);
   });
   return null;
 }
@@ -251,8 +259,8 @@ function HeroScene() {
       <pointLight position={[5, 2.5, -2]} intensity={30} color="#f2a93b" distance={14} />
       <StudioEnv />
       <Stars radius={60} depth={30} count={2500} factor={3} fade speed={0.4} />
-      <GardenVignette position={[-2.75, -1.05, 1.4]} />
-      <BeetleVignette position={[2.6, -1.0, 1.5]} />
+      <GardenVignette position={[-2.35, -1.0, 1.7]} />
+      <BeetleVignette position={[2.4, -1.0, 1.9]} />
       <LiveLandscape />
       <CameraRig />
       <Post bloom={0.85} threshold={0.55} />
@@ -264,7 +272,7 @@ export default function Home() {
   return (
     <main>
       <section className="hero">
-        <Canvas shadows="percentage" dpr={[1, 1.75]} camera={{ position: [0, 1.35, 8.4], fov: 40 }} gl={{ antialias: true }}>
+        <Canvas shadows="percentage" dpr={[1, 1.75]} camera={{ position: [0, 1.3, 9], fov: 40 }} gl={{ antialias: true }}>
           <Suspense fallback={null}>
             <HeroScene />
           </Suspense>
@@ -278,21 +286,15 @@ export default function Home() {
             <Link className="btn" to="/aha">Explore the algorithms</Link>
           </div>
         </div>
-        <div className="hero-side left panel">
-          <h3><span className="aha">◆</span> AHA <span className="dim" style={{ fontWeight: 400, fontSize: 13 }}>Artificial Hummingbird</span></h3>
-          <ul>
-            <li>Memory-guided foraging (visit table)</li>
-            <li>Axial · diagonal · omnidirectional flight</li>
-            <li>Migration every 2N iterations</li>
-          </ul>
+        <div className="hero-caption left">
+          <span className="aha">◆ AHA</span>
+          <b>Artificial Hummingbird</b>
+          <span>memory-guided foraging · visit table · migration</span>
         </div>
-        <div className="hero-side right panel">
-          <h3><span className="dbo">◆</span> DBO <span className="dim" style={{ fontWeight: 400, fontSize: 13 }}>Dung Beetle Optimizer</span></h3>
-          <ul>
-            <li>Ball-rolling &amp; dancing (rollers)</li>
-            <li>Breeding · foraging · stealing roles</li>
-            <li>Shrinking dynamic bounds R = 1 − t/T</li>
-          </ul>
+        <div className="hero-caption right">
+          <span className="dbo">◆ DBO</span>
+          <b>Dung Beetle Optimizer</b>
+          <span>rollers · breeders · foragers · thieves</span>
         </div>
         <div className="hero-vs"><b className="aha">AHA</b><span className="dim">VS</span><b className="dbo">DBO</b></div>
         <div className="scroll-hint">scroll ↓</div>
