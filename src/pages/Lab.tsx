@@ -1,0 +1,201 @@
+import { Canvas } from '@react-three/fiber';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { LineChart, SERIES } from '../components/Charts';
+import Inspector from '../components/Inspector';
+import {
+  BeetleSwarm, BestBeacon, BirdSwarm, CameraRig, DrapedRect, Landscape, OptimumMarker, PlayerDriver, SelectedOverlay,
+  type Player, type Sel,
+} from '../components/LabScene';
+import { Post, StudioEnv } from '../components/SceneKit';
+import Tex from '../components/Tex';
+import { BENCHMARKS, benchmarkById, makeBenchmarkProblem } from '../core/benchmarks';
+import type { DboEvent } from '../core/dbo';
+import { makePairedSessions } from '../core/session';
+import { fmt, fmtVec } from '../core/types';
+import { makeMap } from '../three/landscape';
+
+type Mode = 'aha' | 'dbo' | 'duel';
+
+export default function Lab() {
+  const [fn, setFn] = useState('rastrigin');
+  const [mode, setMode] = useState<Mode>('duel');
+  const [n, setN] = useState(30);
+  const [iters, setIters] = useState(100);
+  const [seed, setSeed] = useState(2026);
+  const [logH, setLogH] = useState<boolean | null>(null);
+  const [cam, setCam] = useState<'orbit' | 'top' | 'follow'>('orbit');
+  const [ghosts, setGhosts] = useState(true);
+  const [sel, setSel] = useState<Sel | null>(null);
+  const [inspOpen, setInspOpen] = useState(true);
+  const [k, setK] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [epoch, setEpoch] = useState(0);
+
+  const bench = benchmarkById(fn);
+  const map = useMemo(() => makeMap(bench, 20, 3.6, logH ?? undefined), [bench, logH]);
+  const sessions = useMemo(() => makePairedSessions(makeBenchmarkProblem(fn, 2), n, seed, iters), [fn, n, seed, iters, epoch]);
+  const player = useRef<Player>({ k: 0, p: 1, playing: false, speed: 1 });
+  const selPos = useRef<THREE.Vector3 | null>(null);
+
+  useEffect(() => {
+    player.current = { k: 0, p: 1, playing: false, speed: player.current.speed };
+    setK(0); setPlaying(false); setSel(null);
+  }, [sessions]);
+  useEffect(() => { player.current.speed = speed; }, [speed]);
+
+  const onIter = useCallback((kk: number, pl: boolean) => { setK(kk); setPlaying(pl); }, []);
+  const play = () => {
+    if (player.current.k >= iters) { player.current.k = 0; player.current.p = 1; setK(0); }
+    player.current.playing = !player.current.playing;
+    setPlaying(player.current.playing);
+  };
+  const stepTo = (kk: number, animate = false) => {
+    const c = Math.max(0, Math.min(iters, kk));
+    sessions.aha.ensure(c); sessions.dbo.ensure(c);
+    player.current.k = c;
+    player.current.p = animate ? 0 : 1;
+    player.current.playing = false;
+    setPlaying(false);
+    setK(c);
+  };
+  const reset = () => stepTo(0);
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'SELECT') return;
+      if (e.code === 'Space') { e.preventDefault(); play(); }
+      if (e.code === 'ArrowRight') stepTo(player.current.k + 1, true);
+      if (e.code === 'ArrowLeft') stepTo(player.current.k - 1);
+      if (e.key === 'r' || e.key === 'R') reset();
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  });
+
+  const showA = mode !== 'dbo', showD = mode !== 'aha';
+  const recA = sessions.aha.records[Math.min(k, sessions.aha.records.length - 1)];
+  const recD = sessions.dbo.records[Math.min(k, sessions.dbo.records.length - 1)];
+  const series = [
+    ...(showA ? [{ name: 'AHA', color: SERIES.AHA, points: sessions.aha.records.slice(0, k + 1).map((r) => [r.evals, r.bestFit] as [number, number]) }] : []),
+    ...(showD ? [{ name: 'DBO', color: SERIES.DBO, points: sessions.dbo.records.slice(0, k + 1).map((r) => [r.evals, r.bestFit] as [number, number]) }] : []),
+  ];
+  const breed = showD ? ((sessions.dbo.events[k] ?? []) as DboEvent[]).find((e) => e.branch === 'breeding') : undefined;
+  const forage = showD ? ((sessions.dbo.events[k] ?? []) as DboEvent[]).find((e) => e.branch === 'foraging') : undefined;
+  const optimum = fn === 'rosenbrock' ? [1, 1] : [0, 0];
+
+  const exportRun = () => {
+    const data = {
+      schema_version: 1, problem: fn, dimension: 2, population: n, iterations: iters, seed,
+      note: 'Recorded traces from the in-browser AHA/DBO engines (reference ports).',
+      AHA: { records: sessions.aha.records, events: sessions.aha.events },
+      DBO: { records: sessions.dbo.records, events: sessions.dbo.events },
+    };
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `natura_${fn}_seed${seed}_N${n}.json`;
+    a.click();
+  };
+
+  return (
+    <main className="lab">
+      <div className="lab-top">
+        <span className="crumb">Lab 01 / <b>Benchmark landscapes</b></span>
+        <span className="tag real"><span className="dot" />Mathematical mode · real traces</span>
+        <select value={fn} onChange={(e) => setFn(e.target.value)} aria-label="Benchmark function">
+          {BENCHMARKS.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </select>
+        <div className="seg" role="group" aria-label="Algorithm">
+          <button className={mode === 'aha' ? 'on aha-on' : ''} onClick={() => setMode('aha')}>AHA</button>
+          <button className={mode === 'dbo' ? 'on dbo-on' : ''} onClick={() => setMode('dbo')}>DBO</button>
+          <button className={mode === 'duel' ? 'on' : ''} onClick={() => setMode('duel')}>Head-to-head</button>
+        </div>
+        <label className="crumb">N <select value={n} onChange={(e) => setN(+e.target.value)}>{[10, 20, 30, 50].map((v) => <option key={v}>{v}</option>)}</select></label>
+        <label className="crumb">iters <select value={iters} onChange={(e) => setIters(+e.target.value)}>{[50, 100, 200, 300].map((v) => <option key={v}>{v}</option>)}</select></label>
+        <label className="crumb">seed <input type="number" value={seed} onChange={(e) => setSeed(Math.max(0, Math.floor(+e.target.value || 0)))} style={{ width: 84 }} /></label>
+        <button className="btn sm" onClick={() => setSeed(Math.floor(Math.random() * 1e6))} title="Unseen random seed">🎲</button>
+        <label className="crumb">height <select value={logH === null ? 'auto' : logH ? 'log' : 'lin'} onChange={(e) => setLogH(e.target.value === 'auto' ? null : e.target.value === 'log')}>
+          <option value="auto">auto</option><option value="lin">linear</option><option value="log">log₁₀(1+f)</option>
+        </select></label>
+      </div>
+
+      <div className="lab-main">
+        <div className="viewport">
+          <Canvas dpr={[1, 1.6]} camera={{ position: [11, 10, 13.5], fov: 42 }} gl={{ antialias: true }} onPointerMissed={() => setSel(null)}>
+            <Suspense fallback={null}>
+              <color attach="background" args={['#050a10']} />
+              <fog attach="fog" args={['#050a10', 30, 70]} />
+              <ambientLight intensity={0.35} />
+              <directionalLight position={[8, 14, 6]} intensity={2.2} />
+              <pointLight position={[-12, 6, -8]} intensity={80} color="#37d3c3" distance={40} />
+              <pointLight position={[12, 6, -8]} intensity={80} color="#f2a93b" distance={40} />
+              <StudioEnv />
+              <Landscape map={map} />
+              <OptimumMarker map={map} x={optimum} />
+              {showA && <BirdSwarm key={`a${epoch}${n}${seed}${fn}${iters}`} session={sessions.aha} map={map} player={player} selected={sel} onSelect={setSel} showGhosts={ghosts} selPos={selPos} />}
+              {showD && <BeetleSwarm key={`d${epoch}${n}${seed}${fn}${iters}`} session={sessions.dbo} map={map} player={player} selected={sel} onSelect={setSel} showGhosts={ghosts} selPos={selPos} />}
+              {showA && <BestBeacon map={map} x={recA.best} color="#37d3c3" />}
+              {showD && <BestBeacon map={map} x={recD.best} color="#f2a93b" />}
+              {breed && <DrapedRect map={map} L={breed.refs.L} U={breed.refs.U} color="#f2a93b" label="breeding area [L*, U*]" />}
+              {forage && <DrapedRect map={map} L={forage.refs.L} U={forage.refs.U} color="#ffd38a" label="foraging area [L_b, U_b]" />}
+              {sel && ((sel.algo === 'AHA' && showA) || (sel.algo === 'DBO' && showD)) && (
+                <SelectedOverlay map={map} session={sel.algo === 'AHA' ? sessions.aha : sessions.dbo} k={k} sel={sel} />
+              )}
+              <PlayerDriver player={player} sessions={[sessions.aha, sessions.dbo]} onIter={onIter} />
+              <CameraRig mode={cam} selPos={selPos} size={map.size} />
+              <Post bloom={0.55} threshold={0.72} vignette={0.6} />
+            </Suspense>
+          </Canvas>
+
+          <div className="vp-ui">
+            <div className="seg" role="group" aria-label="Camera">
+              <button className={cam === 'orbit' ? 'on' : ''} onClick={() => setCam('orbit')}>Orbit</button>
+              <button className={cam === 'top' ? 'on' : ''} onClick={() => setCam('top')}>Top view</button>
+              <button className={cam === 'follow' ? 'on' : ''} onClick={() => setCam('follow')} disabled={!sel}>Follow selected</button>
+            </div>
+            <button className={`btn sm ${ghosts ? 'on' : ''}`} onClick={() => setGhosts(!ghosts)} style={{ width: 'fit-content' }}>Rejected proposals: {ghosts ? 'shown' : 'hidden'}</button>
+            <button className="btn sm" onClick={exportRun} style={{ width: 'fit-content' }}>⤓ Export trace JSON</button>
+          </div>
+
+          <div className="vp-stats panel">
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span className="k">{bench.name}</span><span className="dim">{bench.landscape}</span></div>
+            <div><span className="k">iteration</span> <b className="mono">{k}</b> / {iters}</div>
+            {showA && <div><span className="aha">◆ AHA</span> best <b className="mono">{fmt(recA.bestFit, 4)}</b> <span className="dim mono">{fmtVec(recA.best, 3)}</span> <span className="dim">· {recA.evals} evals</span></div>}
+            {showD && <div><span className="dbo">◆ DBO</span> best <b className="mono">{fmt(recD.bestFit, 4)}</b> <span className="dim mono">{fmtVec(recD.best, 3)}</span> <span className="dim">· {recD.evals} evals</span></div>}
+            <div className="dim" style={{ fontSize: 11 }}>optimum: {bench.optimum}</div>
+          </div>
+
+          <div className="vp-legend panel">
+            <Tex>{bench.latex}</Tex>
+            <div className="legend-row"><span className="swatch" style={{ background: 'var(--aha)' }} /><span>Hummingbird = AHA food source x<sub>i</sub> (ring = ground anchor)</span></div>
+            <div className="legend-row"><span className="swatch" style={{ background: 'var(--dbo)' }} /><span>Beetle = DBO personal best pX<sub>i</sub>; rollers carry balls</span></div>
+            <div className="legend-row"><span className="swatch" style={{ background: '#ff8b8b' }} /><span>Wire ghost = rejected proposal (agent did not move)</span></div>
+            <div className="legend-row"><span className="swatch" style={{ background: '#fff', borderRadius: 6 }} /><span>Beacon = best-so-far · white ring = known minimum</span></div>
+          </div>
+        </div>
+        <Inspector sessions={sessions} sel={sel} k={k} open={inspOpen} setOpen={setInspOpen} />
+      </div>
+
+      <div className="lab-bottom">
+        <div className="transport">
+          <button className="icon-btn" onClick={reset} title="Reset (R)" aria-label="Reset">⏮</button>
+          <button className="icon-btn" onClick={() => stepTo(k - 1)} title="Back one iteration (←)" aria-label="Back">◀</button>
+          <button className="icon-btn big" onClick={play} title="Play/pause (Space)" aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
+          <button className="icon-btn" onClick={() => stepTo(k + 1, true)} title="Step one iteration (→)" aria-label="Step">▶|</button>
+          <div className="timeline">
+            <span>it {k}</span>
+            <input type="range" min={0} max={iters} value={k} onChange={(e) => stepTo(+e.target.value)} aria-label="Timeline" />
+            <span>{iters}</span>
+          </div>
+          <label className="crumb" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>speed
+            <select value={speed} onChange={(e) => setSpeed(+e.target.value)}>{[0.25, 0.5, 1, 2, 4, 8].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
+          </label>
+          <button className="btn sm ghost" onClick={() => setEpoch(epoch + 1)} title="Re-run from the same seed (deterministic)">↻ Replay seed</button>
+        </div>
+        <LineChart series={series} height={112} compact markerX={showA ? recA.evals : recD.evals} />
+      </div>
+    </main>
+  );
+}
