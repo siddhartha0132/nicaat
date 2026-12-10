@@ -275,9 +275,10 @@ export function makeEnv(id: string, seed = 7): PathEnv {
       return {
         id, name: 'Maze', ...base,
         obstacles: [
-          { type: 'rect', x: 6, z: 6.5, hw: 0.35, hd: 6.5, h: 1.6, kind: 'wall' },
-          { type: 'rect', x: 10, z: 13.5, hw: 0.35, hd: 6.5, h: 1.6, kind: 'wall' },
-          { type: 'rect', x: 14, z: 6.5, hw: 0.35, hd: 6.5, h: 1.6, kind: 'wall' },
+          // three staggered walls force an S-shaped route; they overlap by 2 units so no straight shortcut exists
+          { type: 'rect', x: 6, z: 5.5, hw: 0.35, hd: 5.5, h: 1.6, kind: 'wall' },
+          { type: 'rect', x: 10, z: 14.5, hw: 0.35, hd: 5.5, h: 1.6, kind: 'wall' },
+          { type: 'rect', x: 14, z: 5.5, hw: 0.35, hd: 5.5, h: 1.6, kind: 'wall' },
           { type: 'circle', x: 3, z: 15, r: 0.8, kind: 'rock' },
           { type: 'circle', x: 17.5, z: 14.5, r: 0.7, kind: 'tree' },
         ],
