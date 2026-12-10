@@ -174,11 +174,22 @@ export default function Inspector({ sessions, sel, k, open, setOpen }: {
   const session = sel ? (sel.algo === 'AHA' ? sessions.aha : sessions.dbo) : null;
   const evs = session && sel ? (session.events[k] ?? []).filter((e) => e.agent === sel.agent) : [];
   const [copied, setCopied] = useState(false);
+  const copy = () => { navigator.clipboard?.writeText(JSON.stringify(evs, null, 2)); setCopied(true); setTimeout(() => setCopied(false), 1200); };
   return (
-    <aside className={`inspector ${open ? '' : 'closed'}`} aria-label="Calculation inspector">
-      <div className="inspector-head">
-        {open && <b style={{ fontSize: 13 }}>Calculation inspector</b>}
-        <button className="icon-btn" onClick={() => setOpen(!open)} aria-label={open ? 'Collapse inspector' : 'Expand inspector'}>{open ? '›' : '‹'}</button>
+    <aside className={`inspector ${open ? 'open' : 'closed'}`} aria-label="Calculation inspector">
+      <div className="inspector-head" onClick={() => setOpen(!open)} role="button" tabIndex={0} aria-expanded={open}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}>
+        <b className="ins-title">Calculation inspector</b>
+        {sel ? (
+          <span className={`ins-chip ${sel.algo === 'DBO' ? 'dbo' : 'aha'}`}>{sel.algo} · agent #{sel.agent} · iteration {k}</span>
+        ) : (
+          <span className="ins-hint">Click any hummingbird or beetle to see its exact update · Space play · → step · ← back · R reset</span>
+        )}
+        <span className="ins-spacer" />
+        {sel && evs.length > 0 && open && (
+          <button className="btn sm" onClick={(e) => { e.stopPropagation(); copy(); }}>{copied ? 'Copied ✓' : 'Copy JSON'}</button>
+        )}
+        <span className="ins-toggle" aria-hidden>{open ? '▾' : '▴'}</span>
       </div>
       {open && (
         <div className="inspector-body">
@@ -186,26 +197,14 @@ export default function Inspector({ sessions, sel, k, open, setOpen }: {
             <div className="explain">
               <b>Click any hummingbird or beetle</b> to inspect its exact update for the current iteration: the symbolic equation, the substituted numbers,
               random draws, boundary handling, old and new fitness, and the accept/reject decision. For AHA you also get the visit table.
-              <div style={{ marginTop: 8 }} className="dim">Keyboard: Space play/pause · → step · ← back · R reset</div>
             </div>
           )}
           {sel && session && (
             <>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <div className={`eyebrow ${sel.algo === 'DBO' ? 'dbo' : ''}`}>{sel.algo} · agent #{sel.agent}</div>
-                  <div className="dim" style={{ fontSize: 12 }}>iteration {k} of {session.maxIter}</div>
-                </div>
-                {evs.length > 0 && (
-                  <button className="btn sm" onClick={() => { navigator.clipboard?.writeText(JSON.stringify(evs, null, 2)); setCopied(true); setTimeout(() => setCopied(false), 1200); }}>
-                    {copied ? 'Copied ✓' : 'Copy JSON'}
-                  </button>
-                )}
-              </div>
               {k === 0 && <div className="explain">Iteration 0 is the shared random initial population, x = LB + u(UB − LB). Press play or step to see the first update.</div>}
               {k > 0 && evs.length === 0 && <div className="explain">No event for this agent in this iteration.</div>}
               {evs.map((ev, i) => (
-                <div key={i} style={{ display: 'grid', gap: 12 }}>
+                <div key={i} className="ins-ev">
                   {ev.algo === 'AHA' ? <AhaDetail ev={ev} session={session} k={k} /> : <DboDetail ev={ev} />}
                 </div>
               ))}

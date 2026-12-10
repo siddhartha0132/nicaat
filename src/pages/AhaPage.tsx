@@ -3,7 +3,7 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { Suspense, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import * as THREE from 'three';
-import { AnatomyLabels, FollowControls, StageFloor } from '../components/Exhibit';
+import { AnatomyLabels, FollowControls, ShiftView, StageFloor } from '../components/Exhibit';
 import { Post, smoothstep, StudioEnv } from '../components/SceneKit';
 import Tex, { n, nr } from '../components/Tex';
 import { guidedProposal, territorialProposal } from '../core/aha';
@@ -137,7 +137,7 @@ function BirdStage({ behaviour, slow, labels, followRef }: {
       <group ref={plantGroup} position={[-1.6, 0, -0.3]}>
         <primitive object={plant.group} />
       </group>
-      <AnatomyLabels anchors={bird.anchors} show={labels} />
+      <AnatomyLabels anchors={bird.anchors} show={labels} safeLeftFrac={0.42} />
       {axisLine && <Line points={axisLine} color="#37d3c3" lineWidth={2} dashed dashSize={0.1} gapSize={0.06} transparent opacity={0.8} />}
       <Trail pathRef={pathRef} />
     </>
@@ -180,6 +180,31 @@ export function WorkedAha() {
   );
 }
 
+const METAPHOR: [string, string, string][] = [
+  ['Flower', 'Candidate solution', 'x_i ∈ [LB, UB]^d, one per bird'],
+  ['Nectar', 'Fitness', 'f(x_i), lower is better'],
+  ['Memory of visits', 'Visit table', 'N×N: iterations since bird i visited source j'],
+  ['Flight skills', 'Direction vector D', 'axial, diagonal or omnidirectional'],
+  ['Guided foraging', 'Exploration', 'fly toward the most neglected source'],
+  ['Territorial foraging', 'Exploitation', 'local search around its own source'],
+  ['Migration', 'Restart', 'every 2N iterations the worst source is re-seeded'],
+];
+
+const STEPS: { title: string; text: string; tex: string }[] = [
+  { title: 'Choose a flight pattern', text: 'A uniform draw r picks which coordinates may move: some (diagonal), one (axial) or all (omnidirectional).',
+    tex: '\\mathbf{D} = \\begin{cases} \\text{diagonal} & r<\\tfrac13\\\\ \\text{axial} & \\tfrac13\\le r\\le\\tfrac23\\\\ \\text{omni} & r>\\tfrac23 \\end{cases}' },
+  { title: 'Guided foraging (p = ½)', text: 'The target is the source with the largest visit age; ties go to the better fitness.',
+    tex: '\\mathbf{v}_i = \\mathbf{x}_{tar} + a\\,\\mathbf{D}\\odot(\\mathbf{x}_i - \\mathbf{x}_{tar}),\\ a\\sim N(0,1)' },
+  { title: 'Territorial foraging (p = ½)', text: 'A local move scaled by the bird’s own coordinates.',
+    tex: '\\mathbf{v}_i = \\mathbf{x}_i + b\\,\\mathbf{D}\\odot\\mathbf{x}_i,\\ b\\sim N(0,1)' },
+  { title: 'Greedy selection', text: 'Keep the proposal only if it is better. Out-of-range coordinates are re-sampled, not clipped.',
+    tex: '\\mathbf{x}_i \\leftarrow \\begin{cases}\\mathbf{v}_i & f(\\mathbf{v}_i) < f(\\mathbf{x}_i)\\\\ \\mathbf{x}_i & \\text{otherwise}\\end{cases}' },
+  { title: 'Update the visit table', text: 'Everyone ages by one, the visited target resets to zero, and an improved source becomes the most neglected.',
+    tex: 'VT_{i,:} \\mathrel{+}= 1,\\ VT_{i,tar}=0,\\ VT_{:,i} = \\max_j VT_{:,j}+1' },
+  { title: 'Migrate every 2N iterations', text: 'The worst source is replaced by a uniform random point (one extra evaluation).',
+    tex: '\\mathbf{x}_{worst} = LB + \\mathbf{u}\\odot(UB-LB)' },
+];
+
 export default function AhaPage() {
   const [behaviour, setBehaviour] = useState<Behaviour>('hover');
   const [slow, setSlow] = useState(false);
@@ -187,105 +212,119 @@ export default function AhaPage() {
   const followRef = useRef<THREE.Vector3 | null>(null);
   const note = BEHAVIOURS.find((b) => b.id === behaviour)!.note;
   return (
-    <main className="page">
-      <div className="exhibit">
-        <div className="exhibit-stage">
-          <Canvas shadows="percentage" dpr={[1, 2]} camera={{ position: [1.2, 1.5, 3.2], fov: 38 }}>
-            <Suspense fallback={null}>
-              <color attach="background" args={['#060b11']} />
-              <fog attach="fog" args={['#060b11', 6, 16]} />
-              <ambientLight intensity={0.25} />
-              <directionalLight position={[3, 5, 4]} intensity={2.4} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} />
-              <spotLight position={[-3, 3, -3]} intensity={40} angle={0.6} penumbra={1} color="#37d3c3" />
-              <spotLight position={[3, 2, -3]} intensity={25} angle={0.6} penumbra={1} color="#ffb257" />
-              <StudioEnv />
-              <StageFloor />
-              <BirdStage behaviour={behaviour} slow={slow} labels={labels} followRef={followRef} />
-              <Sparkles count={50} scale={[6, 3, 5]} position={[0, 1.5, 0]} size={1.8} speed={0.25} color="#cffff7" opacity={0.5} />
-              <FollowControls follow={followRef} />
-              <Post bloom={0.6} threshold={0.7} />
-            </Suspense>
-          </Canvas>
-          <div className="stage-ui">
-            <span className="tag illustrative"><span className="dot" />Biology mode · illustrative animation</span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className={`btn sm ${slow ? 'on' : ''}`} onClick={() => setSlow(!slow)} aria-pressed={slow}>{slow ? '🐢 Slow-mo on' : '🐢 Slow-mo'}</button>
-              <button className={`btn sm ${labels ? 'on' : ''}`} onClick={() => setLabels(!labels)} aria-pressed={labels}>Anatomy labels</button>
-            </div>
+    <main className="page exhibit-page ex-aha">
+      <section className="ex-hero">
+        <Canvas shadows="percentage" dpr={[1, 2]} camera={{ position: [1.2, 1.5, 3.2], fov: 38 }}>
+          <Suspense fallback={null}>
+            <color attach="background" args={['#060b11']} />
+            <fog attach="fog" args={['#060b11', 6, 16]} />
+            <ambientLight intensity={0.25} />
+            <directionalLight position={[3, 5, 4]} intensity={2.4} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} />
+            <spotLight position={[-3, 3, -3]} intensity={40} angle={0.6} penumbra={1} color="#37d3c3" />
+            <spotLight position={[3, 2, -3]} intensity={25} angle={0.6} penumbra={1} color="#ffb257" />
+            <StudioEnv />
+            <StageFloor />
+            <BirdStage behaviour={behaviour} slow={slow} labels={labels} followRef={followRef} />
+            <Sparkles count={50} scale={[6, 3, 5]} position={[0, 1.5, 0]} size={1.8} speed={0.25} color="#cffff7" opacity={0.5} />
+            <FollowControls follow={followRef} />
+            <ShiftView frac={0.2} />
+            <Post bloom={0.6} threshold={0.7} />
+          </Suspense>
+        </Canvas>
+        <div className="ex-scrim" />
+
+        <div className="ex-intro">
+          <span className="tag illustrative"><span className="dot" />Biology mode · illustrative animation</span>
+          <span className="eyebrow">Exhibit A · Zhao, Wang &amp; Mirjalili · 2022</span>
+          <h1>Artificial{' '}<br />Hummingbird{' '}<br /><em>Algorithm</em></h1>
+          <p>
+            Hummingbirds remember which flowers they drained and when. AHA turns that memory into an optimizer: every bird owns a candidate
+            solution, and a <b>visit table</b> steers it toward the flowers it has neglected longest.
+          </p>
+          <div className="ex-facts">
+            <span><b>N×N</b> visit table</span>
+            <span><b>3</b> flight patterns</span>
+            <span><b>N</b> evals / iteration</span>
           </div>
-          <div className="behaviour-note panel">{note}</div>
-          <div className="stage-bottom">
-            <div className="seg" role="group" aria-label="Behaviour">
-              {BEHAVIOURS.map((b) => (
-                <button key={b.id} className={behaviour === b.id ? 'on aha-on' : ''} onClick={() => setBehaviour(b.id)}>{b.label}</button>
-              ))}
-            </div>
+          <div className="ex-cta">
+            <a className="btn primary" href="#aha-maths">Read the maths ↓</a>
+            <Link to="/lab" className="btn ghost">Watch it search →</Link>
           </div>
         </div>
 
-        <div className="exhibit-text">
-          <section>
-            <span className="eyebrow">Exhibit A · Zhao, Wang &amp; Mirjalili (2022)</span>
-            <h2>The Artificial Hummingbird Algorithm</h2>
-            <p className="muted">
-              Hummingbirds remember which flowers they have visited and roughly when, so they avoid flowers they recently drained.
-              AHA turns this into an optimizer. Each bird is tied to one food source, a candidate solution x. A <b>visit table</b> records
-              how long it has been since each bird visited each other source, and three flight patterns decide which coordinates move.
-            </p>
-          </section>
+        <div className="ex-tools seg glass-seg">
+          <button className={slow ? 'on' : ''} onClick={() => setSlow(!slow)} aria-pressed={slow}>Slow-mo</button>
+          <button className={labels ? 'on' : ''} onClick={() => setLabels(!labels)} aria-pressed={labels}>Anatomy</button>
+        </div>
 
-          <section>
-            <h3>Metaphor → mathematics</h3>
-            <table className="map-table">
-              <thead><tr><th>Biology</th><th>In the algorithm</th></tr></thead>
-              <tbody>
-                <tr><td>Food source / flower</td><td>Candidate vector x<sub>i</sub> ∈ [LB, UB]<sup>d</sup></td></tr>
-                <tr><td>Nectar refill rate</td><td>Fitness f(x<sub>i</sub>) (lower is better)</td></tr>
-                <tr><td>Remembering visits</td><td>N×N visit table: time since bird i visited source j</td></tr>
-                <tr><td>Flight skills</td><td>Binary direction vector D (axial, diagonal, omni)</td></tr>
-                <tr><td>Guided foraging</td><td>Move toward the most neglected source (max visit age)</td></tr>
-                <tr><td>Territorial foraging</td><td>Local search around its own source</td></tr>
-                <tr><td>Migration</td><td>Every 2N iterations, the worst source is re-initialized at random</td></tr>
-              </tbody>
-            </table>
-          </section>
+        <div className="ex-note glass" key={behaviour}>{note}</div>
+        <div className="ex-dock glass" role="group" aria-label="Behaviour">
+          {BEHAVIOURS.map((b) => (
+            <button key={b.id} className={behaviour === b.id ? 'on' : ''} onClick={() => setBehaviour(b.id)}>{b.label}</button>
+          ))}
+        </div>
+      </section>
 
-          <section>
-            <h3>The equations, as implemented</h3>
-            <p className="muted">Direction vector, with r ~ U(0,1) choosing the flight type:</p>
-            <Tex block>{'\\mathbf{D} = \\begin{cases} \\text{diagonal: } D_j{=}1 \\text{ for } j\\in P(1{:}k),\\ k\\in[2,d{-}1] & r<\\tfrac13\\\\ \\text{axial: } D_j{=}1 \\text{ for one } j{=}\\text{randi}(d) & \\tfrac13\\le r\\le\\tfrac23\\\\ \\text{omnidirectional: } D_j{=}1\\ \\forall j & r>\\tfrac23 \\end{cases}'}</Tex>
-            <p className="muted">Guided foraging (probability ½). The target is the source with the largest visit age, with ties broken by better fitness:</p>
-            <Tex block>{'\\mathbf{v}_i = \\mathbf{x}_{i,tar} + a\\,\\mathbf{D}\\odot(\\mathbf{x}_i - \\mathbf{x}_{i,tar}),\\qquad a\\sim N(0,1)'}</Tex>
-            <p className="muted">Territorial foraging (probability ½):</p>
-            <Tex block>{'\\mathbf{v}_i = \\mathbf{x}_i + b\\,\\mathbf{D}\\odot\\mathbf{x}_i,\\qquad b\\sim N(0,1)'}</Tex>
-            <p className="muted">Greedy selection, then the visit table update:</p>
-            <Tex block>{'\\mathbf{x}_i \\leftarrow \\begin{cases}\\mathbf{v}_i & f(\\mathbf{v}_i) < f(\\mathbf{x}_i)\\\\ \\mathbf{x}_i & \\text{otherwise}\\end{cases}\\quad VT_{i,:} \\mathrel{+}= 1,\\; VT_{i,tar}=0,\\; \\text{if improved: } VT_{:,i} = \\max_j VT_{:,j}+1'}</Tex>
-            <p className="muted">Migration every 2N iterations:</p>
-            <Tex block>{'\\mathbf{x}_{worst} = LB + \\mathbf{u}\\odot(UB-LB)'}</Tex>
-            <p className="dim" style={{ fontSize: 12.5 }}>
-              Out-of-bounds coordinates are re-sampled uniformly within the bounds, as in the reference SpaceBound(), not clipped.
-              Edge case d = 1: diagonal flight reduces to axial.
-            </p>
-          </section>
+      <div className="ex-content" id="aha-maths">
+        <section className="ex-block">
+          <header><span className="eyebrow">01 · Metaphor → mathematics</span><h2>What each part of the bird means</h2></header>
+          <div className="meta-grid">
+            {METAPHOR.map(([bio, role, math]) => (
+              <div key={bio} className="meta-card">
+                <span className="meta-bio">{bio}</span>
+                <span className="meta-arrow" aria-hidden>→</span>
+                <b>{role}</b>
+                <span className="meta-math">{math}</span>
+              </div>
+            ))}
+          </div>
+        </section>
 
-          <section>
-            <h3>Worked example (illustrative, not a result)</h3>
+        <section className="ex-block">
+          <header><span className="eyebrow">02 · One iteration, as implemented</span><h2>The update rule, step by step</h2></header>
+          <ol className="steps">
+            {STEPS.map((st, i) => (
+              <li key={st.title} className="step">
+                <span className="step-n">{String(i + 1).padStart(2, '0')}</span>
+                <div className="step-body">
+                  <h3>{st.title}</h3>
+                  <p>{st.text}</p>
+                  <Tex block>{st.tex}</Tex>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section className="ex-block ex-split">
+          <div className="ex-card">
+            <span className="eyebrow">03 · Try it</span>
+            <h3>Worked example <span className="dim">(illustrative, not a result)</span></h3>
             <WorkedAha />
-          </section>
+          </div>
+          <div className="ex-card">
+            <span className="eyebrow">04 · Implementation notes</span>
+            <h3>Faithful to the reference code</h3>
+            <ul className="notes">
+              <li>Out-of-bounds coordinates are <b>re-sampled uniformly</b>, as in SpaceBound(), not clipped.</li>
+              <li>Edge case d = 1: diagonal flight reduces to axial.</li>
+              <li>Memory: population O(Nd) plus the visit table O(N²).</li>
+              <li>Time: each improved source rescans the table, so up to O(N³) per iteration in this direct implementation.</li>
+              <li>Evaluations: N per iteration, plus 1 at each migration.</li>
+            </ul>
+          </div>
+        </section>
 
-          <section>
-            <h3>Cost per iteration</h3>
-            <p className="muted">
-              Population storage is O(Nd). The visit table needs O(N²) memory, and each improved source rescans the table to update a column,
-              which is O(N²) per accepted move and up to O(N³) per iteration in this straightforward implementation. Objective evaluations: N per iteration,
-              plus 1 at each migration.
-            </p>
-          </section>
-
-          <section>
-            <Link to="/lab" className="btn primary">See AHA search a real landscape →</Link>
-          </section>
-        </div>
+        <section className="ex-band">
+          <div>
+            <h2>See AHA search a real landscape</h2>
+            <p>Every bird in the Simulation Lab is a real candidate vector. Click one to see its exact equation and visit-table row.</p>
+          </div>
+          <div className="ex-cta">
+            <Link to="/lab" className="btn primary">Open the Simulation Lab →</Link>
+            <Link to="/dbo" className="btn ghost">Next: Dung Beetle Optimizer</Link>
+          </div>
+        </section>
       </div>
     </main>
   );

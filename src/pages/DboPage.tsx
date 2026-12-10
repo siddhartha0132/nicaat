@@ -3,10 +3,10 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { Suspense, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import * as THREE from 'three';
-import { AnatomyLabels, FollowControls } from '../components/Exhibit';
+import { AnatomyLabels, FollowControls, ShiftView } from '../components/Exhibit';
 import { Post, StudioEnv } from '../components/SceneKit';
 import Tex, { n, nr } from '../components/Tex';
-import { clampRef, dancingProposal, rollingProposal } from '../core/dbo';
+import { clampRef, dancingProposal, dboRole, rollingProposal, type DboRole } from '../core/dbo';
 import { DungBall, DungBeetle } from '../three/beetle';
 import { rollingChoreo } from '../three/choreo';
 import { makeGrass } from '../three/flora';
@@ -176,7 +176,7 @@ function BeetleStage({ behaviour, slow, labels, followRef, rRef }: {
       <primitive object={ball.root} />
       <primitive object={rival.root} />
       <primitive object={brood.root} />
-      <AnatomyLabels anchors={{ ...hero.anchors, ...(behaviour !== 'forage' && behaviour !== 'breed' ? {} : {}) }} show={labels} />
+      <AnatomyLabels anchors={{ ...hero.anchors, ...(behaviour !== 'forage' && behaviour !== 'breed' ? {} : {}) }} show={labels} safeLeftFrac={0.42} />
       {behaviour === 'breed' && <BoundsSquare center={[0.15, 0.5]} size={sizeRef} />}
       {behaviour === 'forage' && <BoundsSquare center={[0, 0]} size={forageSize} color="#ffd38a" />}
     </>
@@ -207,6 +207,29 @@ export function WorkedDbo() {
   );
 }
 
+const ROLES: { id: DboRole; name: string; color: string; share: string; idx: string; text: string }[] = [
+  { id: 'roller', name: 'Rollers', color: '#f2a93b', share: '20%', idx: '1–6', text: 'Explore: roll away from the worst beetle, with momentum from the previous position.' },
+  { id: 'breeder', name: 'Breeders', color: '#e2733a', share: '20%', idx: '7–12', text: 'Exploit: lay brood balls inside a shrinking box around the local best.' },
+  { id: 'forager', name: 'Foragers', color: '#ffd38a', share: '23%', idx: '13–19', text: 'Search a shrinking foraging area around the global best.' },
+  { id: 'thief', name: 'Thieves', color: '#c98b6b', share: '37%', idx: '20–30', text: 'Jump close to the global best and sample around it.' },
+];
+const roleColor = (r: DboRole) => ROLES.find((x) => x.id === r)!.color;
+
+const STEPS: { title: string; text: string; tex: string }[] = [
+  { title: 'Rolling (rollers, r₂ < 0.9)', text: 'Steer away from the worst beetle; α = ±1 adds or removes momentum. k = 0.1, b = 0.3.',
+    tex: '\\mathbf{x}_i(t{+}1) = \\mathbf{x}_i + \\alpha k\\,\\mathbf{x}_i(t{-}1) + b\\,|\\mathbf{x}_i - \\mathbf{x}^w|' },
+  { title: 'Dancing (rollers, r₂ ≥ 0.9)', text: 'A tangent step re-orients a lost roller; θ is drawn from 1°…180°.',
+    tex: '\\mathbf{x}_i(t{+}1) = \\mathbf{x}_i + \\tan\\theta\\,|\\mathbf{x}_i - \\mathbf{x}_i(t{-}1)|' },
+  { title: 'Shrinking spawning area', text: 'A box around the local best X* that tightens as R falls from 1 to 0.',
+    tex: '\\begin{gathered} R = 1-\\tfrac{t}{T} \\\\ L^* = \\max(X^*(1{-}R), LB),\\quad U^* = \\min(X^*(1{+}R), UB) \\end{gathered}' },
+  { title: 'Breeding (breeders)', text: 'Brood balls are placed inside [L*, U*] and clamped to it.',
+    tex: '\\mathbf{B}_i = X^* + \\mathbf{b}_1\\odot(\\mathbf{B}_i - L^*) + \\mathbf{b}_2\\odot(\\mathbf{B}_i - U^*)' },
+  { title: 'Foraging (small beetles)', text: 'Same idea around the global best X^b, with C₁ ~ N(0,1) and C₂ ~ U(0,1)^d.',
+    tex: '\\mathbf{x}_i = \\mathbf{x}_i + C_1(\\mathbf{x}_i - L^b) + \\mathbf{C}_2\\odot(\\mathbf{x}_i - U^b)' },
+  { title: 'Stealing (thieves)', text: 'Sample near the global best, scaled by the distance to both bests. S = 0.5.',
+    tex: '\\mathbf{x}_i = X^b + S\\,\\mathbf{g}\\odot\\big(|\\mathbf{x}_i - X^*| + |\\mathbf{x}_i - X^b|\\big)' },
+];
+
 export default function DboPage() {
   const [behaviour, setBehaviour] = useState<Behaviour>('roll');
   const [slow, setSlow] = useState(false);
@@ -215,104 +238,122 @@ export default function DboPage() {
   const rRef = useRef(1);
   const note = BEHAVIOURS.find((b) => b.id === behaviour)!.note;
   return (
-    <main className="page">
-      <div className="exhibit">
-        <div className="exhibit-stage">
-          <Canvas shadows="percentage" dpr={[1, 2]} camera={{ position: [1.6, 1.3, 2.4], fov: 38 }}>
-            <Suspense fallback={null}>
-              <color attach="background" args={['#0a0806']} />
-              <fog attach="fog" args={['#0a0806', 6, 15]} />
-              <ambientLight intensity={0.25} />
-              <hemisphereLight args={['#ffe6c4', '#2a1a0c', 0.4]} />
-              <directionalLight position={[3, 5, 3]} intensity={2.6} color="#fff0d8" castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} />
-              <spotLight position={[-3, 2.5, -3]} intensity={30} angle={0.7} penumbra={1} color="#ffb257" />
-              <spotLight position={[3, 2, -2]} intensity={20} angle={0.7} penumbra={1} color="#37d3c3" />
-              <StudioEnv warm={1.4} cool={0.6} />
-              <SoilStage />
-              <BeetleStage behaviour={behaviour} slow={slow} labels={labels} followRef={followRef} rRef={rRef} />
-              <Sparkles count={30} scale={[6, 2, 5]} position={[0, 1, 0]} size={1.6} speed={0.2} color="#ffd59a" opacity={0.5} />
-              <FollowControls follow={followRef} minDistance={0.8} />
-              <Post bloom={0.5} threshold={0.75} />
-            </Suspense>
-          </Canvas>
-          <div className="stage-ui">
-            <span className="tag illustrative"><span className="dot" />Biology mode · illustrative animation</span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className={`btn sm ${slow ? 'on-dbo' : ''}`} onClick={() => setSlow(!slow)} aria-pressed={slow}>🐢 Slow-mo</button>
-              <button className={`btn sm ${labels ? 'on-dbo' : ''}`} onClick={() => setLabels(!labels)} aria-pressed={labels}>Anatomy labels</button>
-            </div>
+    <main className="page exhibit-page ex-dbo">
+      <section className="ex-hero">
+        <Canvas shadows="percentage" dpr={[1, 2]} camera={{ position: [1.9, 1.45, 2.9], fov: 38 }}>
+          <Suspense fallback={null}>
+            <color attach="background" args={['#0a0806']} />
+            <fog attach="fog" args={['#0a0806', 6, 15]} />
+            <ambientLight intensity={0.25} />
+            <hemisphereLight args={['#ffe6c4', '#2a1a0c', 0.4]} />
+            <directionalLight position={[3, 5, 3]} intensity={2.6} color="#fff0d8" castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} />
+            <spotLight position={[-3, 2.5, -3]} intensity={30} angle={0.7} penumbra={1} color="#ffb257" />
+            <spotLight position={[3, 2, -2]} intensity={20} angle={0.7} penumbra={1} color="#37d3c3" />
+            <StudioEnv warm={1.4} cool={0.6} />
+            <SoilStage />
+            <BeetleStage behaviour={behaviour} slow={slow} labels={labels} followRef={followRef} rRef={rRef} />
+            <Sparkles count={30} scale={[6, 2, 5]} position={[0, 1, 0]} size={1.6} speed={0.2} color="#ffd59a" opacity={0.5} />
+            <FollowControls follow={followRef} minDistance={0.8} />
+            <ShiftView frac={0.17} />
+            <Post bloom={0.5} threshold={0.75} />
+          </Suspense>
+        </Canvas>
+        <div className="ex-scrim" />
+
+        <div className="ex-intro">
+          <span className="tag illustrative"><span className="dot" />Biology mode · illustrative animation</span>
+          <span className="eyebrow dbo">Exhibit B · Xue &amp; Shen · 2022/23</span>
+          <h1>Dung{' '}<br />Beetle{' '}<br /><em>Optimizer</em></h1>
+          <p>
+            Dung beetles roll, dance, breed, forage and steal. DBO hands each behaviour to a fixed share of the population, so
+            <b> different individuals follow different rules</b>, and the search areas shrink as the run goes on.
+          </p>
+          <div className="ex-facts">
+            <span><b>4</b> population roles</span>
+            <span><b>2</b> shrinking areas</span>
+            <span><b>N</b> evals / iteration</span>
           </div>
-          <div className="behaviour-note panel">{note}</div>
-          <div className="stage-bottom">
-            <div className="seg" role="group" aria-label="Behaviour">
-              {BEHAVIOURS.map((b) => (
-                <button key={b.id} className={behaviour === b.id ? 'on dbo-on' : ''} onClick={() => setBehaviour(b.id)}>{b.label}</button>
-              ))}
-            </div>
+          <div className="ex-cta">
+            <a className="btn amber" href="#dbo-maths">Read the maths ↓</a>
+            <Link to="/lab" className="btn ghost">Watch it search →</Link>
           </div>
         </div>
 
-        <div className="exhibit-text">
-          <section>
-            <span className="eyebrow dbo">Exhibit B · Xue &amp; Shen (2022/2023)</span>
-            <h2>The Dung Beetle Optimizer</h2>
-            <p className="muted">
-              Dung beetles roll balls of dung away from the crowd, using the sun, moon and polarized light to keep a straight line. When lost, they climb onto the ball
-              and dance to re-orient. They bury brood balls to raise their young, small beetles forage nearby, and some steal balls from others. DBO gives each of these
-              behaviours to a fixed share of the population, so different individuals follow different rules.
-            </p>
-          </section>
+        <div className="ex-tools seg glass-seg">
+          <button className={slow ? 'on' : ''} onClick={() => setSlow(!slow)} aria-pressed={slow}>Slow-mo</button>
+          <button className={labels ? 'on' : ''} onClick={() => setLabels(!labels)} aria-pressed={labels}>Anatomy</button>
+        </div>
 
-          <section>
-            <h3>Population roles (N = 30, reference split)</h3>
-            <table className="map-table">
-              <thead><tr><th>Role</th><th>Indices</th><th>Search character</th></tr></thead>
-              <tbody>
-                <tr><td className="dbo">Rollers</td><td>1–6 (20%)</td><td>Exploration, away from the worst beetle</td></tr>
-                <tr><td className="dbo">Breeders</td><td>7–12</td><td>Exploitation inside a shrinking box around the local best</td></tr>
-                <tr><td className="dbo">Foragers</td><td>13–19</td><td>Search inside a shrinking box around the global best</td></tr>
-                <tr><td className="dbo">Thieves</td><td>20–30</td><td>Sampling around the global best</td></tr>
-              </tbody>
-            </table>
-            <p className="dim" style={{ fontSize: 12.5 }}>
-              The reference code hard-codes 6, 12 and 19 for N = 30. For other N, NATURA uses round(0.2N), round(0.4N) and round(19N/30). This matches the reference at N = 30 and covers every index exactly once (unit-tested).
-            </p>
-          </section>
+        <div className="ex-note glass" key={behaviour}>{note}</div>
+        <div className="ex-dock glass" role="group" aria-label="Behaviour">
+          {BEHAVIOURS.map((b) => (
+            <button key={b.id} className={behaviour === b.id ? 'on' : ''} onClick={() => setBehaviour(b.id)}>{b.label}</button>
+          ))}
+        </div>
+      </section>
 
-          <section>
-            <h3>The equations, as implemented</h3>
-            <p className="muted">Rolling (r₂ &lt; 0.9 for the whole roller group in that iteration); α = +1 with p = 0.9, otherwise −1; k = 0.1, b = 0.3:</p>
-            <Tex block>{'\\mathbf{x}_i(t+1) = \\mathbf{x}_i(t) + \\alpha k\\,\\mathbf{x}_i(t-1) + b\\,|\\mathbf{x}_i(t) - \\mathbf{x}^w|'}</Tex>
-            <p className="muted">Dancing (r₂ ≥ 0.9); θ ∈ {'{'}1°,…,180°{'}'}:</p>
-            <Tex block>{'\\mathbf{x}_i(t+1) = \\mathbf{x}_i(t) + \\tan\\theta\\,|\\mathbf{x}_i(t) - \\mathbf{x}_i(t-1)|'}</Tex>
-            <p className="muted">Spawning area around the local best X*, shrinking with R:</p>
-            <Tex block>{'R = 1 - \\tfrac{t}{T_{max}},\\quad L^* = \\max(X^*(1-R), LB),\\quad U^* = \\min(X^*(1+R), UB)'}</Tex>
-            <Tex block>{'\\mathbf{B}_i(t+1) = X^* + \\mathbf{b}_1\\odot(\\mathbf{B}_i - L^*) + \\mathbf{b}_2\\odot(\\mathbf{B}_i - U^*),\\quad \\text{clamped to }[L^*,U^*]'}</Tex>
-            <p className="muted">Foraging area around the global best X<sup>b</sup> (C₁ ~ N(0,1) scalar, C₂ ~ U(0,1)<sup>d</sup>):</p>
-            <Tex block>{'\\mathbf{x}_i(t+1) = \\mathbf{x}_i + C_1(\\mathbf{x}_i - L^b) + \\mathbf{C}_2\\odot(\\mathbf{x}_i - U^b)'}</Tex>
-            <p className="muted">Stealing (g ~ N(0,1)<sup>d</sup>, S = 0.5):</p>
-            <Tex block>{'\\mathbf{x}_i(t+1) = X^b + S\\,\\mathbf{g}\\odot\\big(|\\mathbf{x}_i - X^*| + |\\mathbf{x}_i - X^b|\\big)'}</Tex>
-            <p className="muted">Memory: each beetle keeps its personal best pX. A proposal replaces pX only if it is better, and x(t−1) is the previous pX.</p>
-            <p className="dim" style={{ fontSize: 12.5 }}>
-              Reference mode, reproduced as published: bounds are applied lower-then-upper, so if X* &lt; 0 makes X*(1−R) &gt; X*(1+R), the upper bound wins.
-              At θ = 90°, tan(θ) is applied as is and then clamped. Both cases are unit-tested.
-            </p>
-          </section>
+      <div className="ex-content" id="dbo-maths">
+        <section className="ex-block">
+          <header><span className="eyebrow dbo">01 · Division of labour</span><h2>Four roles, one population</h2></header>
+          <div className="pop-strip" aria-label="Population of 30 beetles coloured by role">
+            {Array.from({ length: 30 }, (_, i) => <i key={i} style={{ background: roleColor(dboRole(i, 30)) }} title={`beetle ${i + 1}: ${dboRole(i, 30)}`} />)}
+          </div>
+          <div className="role-grid">
+            {ROLES.map((r) => (
+              <div key={r.id} className="role-card" style={{ ['--rc' as string]: r.color }}>
+                <div className="role-top"><b>{r.name}</b><span className="mono">{r.share}</span></div>
+                <span className="role-idx">beetles {r.idx} of 30</span>
+                <p>{r.text}</p>
+              </div>
+            ))}
+          </div>
+          <p className="ex-fine">The reference code hard-codes 6, 12 and 19 for N = 30. For other N, NATURA uses round(0.2N), round(0.4N) and round(19N/30), which matches the reference at N = 30 and covers every index exactly once (unit-tested).</p>
+        </section>
 
-          <section>
-            <h3>Worked example (illustrative, not a result)</h3>
+        <section className="ex-block">
+          <header><span className="eyebrow dbo">02 · One iteration, as implemented</span><h2>The update rules, role by role</h2></header>
+          <ol className="steps">
+            {STEPS.map((st, i) => (
+              <li key={st.title} className="step">
+                <span className="step-n">{String(i + 1).padStart(2, '0')}</span>
+                <div className="step-body">
+                  <h3>{st.title}</h3>
+                  <p>{st.text}</p>
+                  <Tex block>{st.tex}</Tex>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section className="ex-block ex-split">
+          <div className="ex-card">
+            <span className="eyebrow dbo">03 · Try it</span>
+            <h3>Worked example <span className="dim">(illustrative, not a result)</span></h3>
             <WorkedDbo />
-          </section>
+          </div>
+          <div className="ex-card">
+            <span className="eyebrow dbo">04 · Implementation notes</span>
+            <h3>Faithful to the reference code</h3>
+            <ul className="notes">
+              <li><b>Memory:</b> each beetle keeps its personal best pX; a proposal replaces it only if better, and x(t−1) is the previous pX.</li>
+              <li>Bounds are applied lower-then-upper, so if X* &lt; 0 flips the box, the upper bound wins (as published).</li>
+              <li>At θ = 90°, tan θ is applied as is and then clamped.</li>
+              <li>Cost: O(Nd) updates, N evaluations and two O(N) scans per iteration. No pairwise memory, unlike AHA’s O(N²) visit table.</li>
+            </ul>
+          </div>
+        </section>
 
-          <section>
-            <h3>Cost per iteration</h3>
-            <p className="muted">O(Nd) coordinate updates, N objective evaluations, and two O(N) scans for the worst and local best. There is no pairwise memory, unlike AHA's O(N²) visit table.</p>
-          </section>
-
-          <section>
-            <Link to="/lab" className="btn amber">See DBO search a real landscape →</Link>
-          </section>
-        </div>
+        <section className="ex-band">
+          <div>
+            <h2>See DBO search a real landscape</h2>
+            <p>In the Simulation Lab every beetle is a real personal best pX. Click one to see its role, draws and the shrinking bounds.</p>
+          </div>
+          <div className="ex-cta">
+            <Link to="/lab" className="btn amber">Open the Simulation Lab →</Link>
+            <Link to="/compare" className="btn ghost">Compare AHA vs DBO</Link>
+          </div>
+        </section>
       </div>
     </main>
   );

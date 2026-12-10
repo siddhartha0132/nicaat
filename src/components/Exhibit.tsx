@@ -12,8 +12,10 @@ interface LabelItem { name: string; pin: HTMLDivElement; tag: HTMLDivElement; li
  * Callout labels for anatomy anchors. Labels sit in two columns beside the subject, are spaced so they never
  * overlap, and connect to their anchor with a leader line. DOM is managed imperatively (one layer, no per-label roots).
  */
-export function AnatomyLabels({ anchors, show, safeTop = 64, safeBottom = 190 }: {
+export function AnatomyLabels({ anchors, show, safeTop = 64, safeBottom = 190, safeLeftFrac = 0 }: {
   anchors: Record<string, THREE.Object3D>; show: boolean; safeTop?: number; safeBottom?: number;
+  /** Keep labels right of this share of the width (leaves room for overlaid page text); ignored below 900px. */
+  safeLeftFrac?: number;
 }) {
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
@@ -50,6 +52,7 @@ export function AnatomyLabels({ anchors, show, safeTop = 64, safeBottom = 190 }:
     const L = layer.current;
     if (!L) return;
     const W = size.width, Hh = size.height;
+    const minLeft = W >= 900 ? W * safeLeftFrac : 0;
     const top = safeTop, bottom = Math.max(top + 60, Hh - safeBottom);
     const pts = L.items.map((it) => {
       const o = latest.current[it.name];
@@ -87,7 +90,7 @@ export function AnatomyLabels({ anchors, show, safeTop = 64, safeBottom = 190 }:
         if (!it.w) it.w = it.tag.offsetWidth;
         const y = ys[i];
         const edge = side === 0
-          ? THREE.MathUtils.clamp(minX - 56, 12 + it.w, W - 12)
+          ? THREE.MathUtils.clamp(minX - 56, Math.max(12, minLeft) + it.w, W - 12)
           : THREE.MathUtils.clamp(maxX + 56, 12, W - 12 - it.w);
         const tx = side === 0 ? edge - it.w : edge;
         it.tag.style.transform = `translate(${tx.toFixed(1)}px, ${(y - 12).toFixed(1)}px)`;
@@ -128,4 +131,18 @@ export function FollowControls({ follow, offsetY = 0, minDistance = 1.2, maxDist
     c.update();
   });
   return <OrbitControls ref={ref} makeDefault enableDamping dampingFactor={0.08} minDistance={minDistance} maxDistance={maxDistance} maxPolarAngle={Math.PI * 0.495} />;
+}
+
+/** Shift the rendered subject to the right by a share of the width (frees the left side for overlaid text). */
+export function ShiftView({ frac = 0.18, minWidth = 900 }: { frac?: number; minWidth?: number }) {
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
+  const size = useThree((s) => s.size);
+  useEffect(() => {
+    const { width: w, height: h } = size;
+    if (w >= minWidth) camera.setViewOffset(w, h, -w * frac, 0, w, h);
+    else camera.clearViewOffset();
+    camera.updateProjectionMatrix();
+    return () => { camera.clearViewOffset(); camera.updateProjectionMatrix(); };
+  }, [camera, size, frac, minWidth]);
+  return null;
 }

@@ -4,8 +4,8 @@ import * as THREE from 'three';
 import { LineChart, SERIES } from '../components/Charts';
 import Inspector from '../components/Inspector';
 import {
-  BeetleSwarm, BestBeacon, BirdSwarm, CameraRig, DrapedRect, Landscape, OptimumMarker, PlayerDriver, SelectedOverlay,
-  type Player, type Sel,
+  BeetleSwarm, BestBeacon, BestPath, BirdSwarm, CameraRig, DrapedRect, Landscape, OptimumMarker, PlayerDriver, SelectedOverlay,
+  type CamMode, type Focus, type Player, type Sel,
 } from '../components/LabScene';
 import { Post, StudioEnv } from '../components/SceneKit';
 import Tex from '../components/Tex';
@@ -13,7 +13,7 @@ import { BENCHMARKS, benchmarkById, makeBenchmarkProblem } from '../core/benchma
 import type { DboEvent } from '../core/dbo';
 import { makePairedSessions } from '../core/session';
 import { fmt, fmtVec } from '../core/types';
-import { makeMap } from '../three/landscape';
+import { makeMap, worldPoint } from '../three/landscape';
 
 type Mode = 'aha' | 'dbo' | 'duel';
 
@@ -24,11 +24,17 @@ export default function Lab() {
   const [iters, setIters] = useState(100);
   const [seed, setSeed] = useState(2026);
   const [logH, setLogH] = useState<boolean | null>(null);
-  const [cam, setCam] = useState<'orbit' | 'top' | 'follow'>('orbit');
-  const [ghosts, setGhosts] = useState(true);
-  const [sel, setSel] = useState<Sel | null>(null);
-  const [inspOpen, setInspOpen] = useState(() => window.innerWidth >= 1000);
-  const [legendOpen, setLegendOpen] = useState(() => window.innerWidth >= 1280 && window.innerHeight >= 700);
+  const [cam, setCam] = useState<CamMode>('auto');
+  const [ghosts, setGhosts] = useState(false);
+  const [trails, setTrails] = useState(true);
+  const [sel, setSelRaw] = useState<Sel | null>(null);
+  const [inspOpen, setInspOpen] = useState(false);
+  // selecting opens the inspector; picking a moving agent while auto-orbiting is fiddly, so stop orbiting
+  const setSel = useCallback((s: Sel | null) => {
+    setSelRaw(s);
+    if (s) { setCam((c) => (c === 'auto' ? 'orbit' : c)); setInspOpen(true); }
+  }, []);
+  const [legendOpen, setLegendOpen] = useState(false);
   const [k, setK] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -85,6 +91,30 @@ export default function Lab() {
   const breed = showD ? ((sessions.dbo.events[k] ?? []) as DboEvent[]).find((e) => e.branch === 'breeding') : undefined;
   const forage = showD ? ((sessions.dbo.events[k] ?? []) as DboEvent[]).find((e) => e.branch === 'foraging') : undefined;
   const optimum = fn === 'rosenbrock' ? [1, 1] : [0, 0];
+  const improvedKey = (sess: typeof sessions.aha) => {
+    const r = sess.records, kk = Math.min(k, r.length - 1);
+    return kk > 0 && r[kk].bestFit < r[kk - 1].bestFit ? kk : 0;
+  };
+  /** Population spread: mean distance to the centroid, as a share of the domain width. */
+  const spread = (rec: typeof recA) => {
+    const P = rec.positions, d = P[0].length;
+    const c = Array(d).fill(0);
+    for (const x of P) for (let j = 0; j < d; j++) c[j] += x[j] / P.length;
+    let m = 0;
+    for (const x of P) m += Math.hypot(...x.map((v, j) => v - c[j])) / P.length;
+    return m / (bench.domain[1] - bench.domain[0]);
+  };
+  const spA = spread(recA), spD = spread(recD);
+  const lead = recA.bestFit < recD.bestFit ? 'AHA' : recD.bestFit < recA.bestFit ? 'DBO' : 'tie';
+
+  // camera focus for cinematic mode: centroid of the shown populations, robust radius (75th percentile)
+  const focus = useRef<Focus | null>(null);
+  {
+    const pts = [...(showA ? recA.positions : []), ...(showD ? recD.positions : [])].map((x) => worldPoint(map, x, 0));
+    const c = pts.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / Math.max(1, pts.length));
+    const ds = pts.map((p) => Math.hypot(p.x - c.x, p.z - c.z)).sort((a, b) => a - b);
+    focus.current = { center: c, radius: ds[Math.floor(ds.length * 0.75)] ?? 0 };
+  }
 
   const exportRun = () => {
     const data = {
@@ -104,7 +134,6 @@ export default function Lab() {
     <main className="lab">
       <div className="lab-top">
         <span className="crumb"><span className="hide-md">Lab 01 / </span><b>Benchmark landscapes</b></span>
-        <span className="tag real hide-md"><span className="dot" />Mathematical mode · real traces</span>
         <select value={fn} onChange={(e) => setFn(e.target.value)} aria-label="Benchmark function">
           {BENCHMARKS.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
@@ -135,72 +164,106 @@ export default function Lab() {
               <StudioEnv />
               <Landscape map={map} />
               <OptimumMarker map={map} x={optimum} />
-              {showA && <BirdSwarm key={`a${epoch}${n}${seed}${fn}${iters}`} session={sessions.aha} map={map} player={player} selected={sel} onSelect={setSel} showGhosts={ghosts} selPos={selPos} />}
-              {showD && <BeetleSwarm key={`d${epoch}${n}${seed}${fn}${iters}`} session={sessions.dbo} map={map} player={player} selected={sel} onSelect={setSel} showGhosts={ghosts} selPos={selPos} />}
-              {showA && <BestBeacon map={map} x={recA.best} color="#37d3c3" />}
-              {showD && <BestBeacon map={map} x={recD.best} color="#f2a93b" />}
+              {showA && <BirdSwarm key={`a${epoch}${n}${seed}${fn}${iters}`} session={sessions.aha} map={map} player={player} selected={sel} onSelect={setSel} showGhosts={ghosts} showTrails={trails} selPos={selPos} />}
+              {showD && <BeetleSwarm key={`d${epoch}${n}${seed}${fn}${iters}`} session={sessions.dbo} map={map} player={player} selected={sel} onSelect={setSel} showGhosts={ghosts} showTrails={trails} selPos={selPos} />}
+              {showA && <BestPath session={sessions.aha} k={k} map={map} color="#5ff0df" />}
+              {showD && <BestPath session={sessions.dbo} k={k} map={map} color="#ffc46b" />}
+              {showA && <BestBeacon map={map} x={recA.best} color="#37d3c3" flashKey={improvedKey(sessions.aha)} />}
+              {showD && <BestBeacon map={map} x={recD.best} color="#f2a93b" flashKey={improvedKey(sessions.dbo)} />}
               {breed && <DrapedRect map={map} L={breed.refs.L} U={breed.refs.U} color="#f2a93b" label="breeding area [L*, U*]" />}
               {forage && <DrapedRect map={map} L={forage.refs.L} U={forage.refs.U} color="#ffd38a" label="foraging area [L_b, U_b]" />}
               {sel && ((sel.algo === 'AHA' && showA) || (sel.algo === 'DBO' && showD)) && (
                 <SelectedOverlay map={map} session={sel.algo === 'AHA' ? sessions.aha : sessions.dbo} k={k} sel={sel} />
               )}
               <PlayerDriver player={player} sessions={[sessions.aha, sessions.dbo]} onIter={onIter} />
-              <CameraRig mode={cam} selPos={selPos} size={map.size} />
+              <CameraRig mode={cam} selPos={selPos} size={map.size} focus={focus} />
               <Post bloom={0.55} threshold={0.72} vignette={0.6} />
             </Suspense>
           </Canvas>
 
-          <div className="vp-ui">
-            <div className="seg" role="group" aria-label="Camera">
-              <button className={cam === 'orbit' ? 'on' : ''} onClick={() => setCam('orbit')}>Orbit</button>
-              <button className={cam === 'top' ? 'on' : ''} onClick={() => setCam('top')}>Top view</button>
-              <button className={cam === 'follow' ? 'on' : ''} onClick={() => setCam('follow')} disabled={!sel}>Follow selected</button>
-            </div>
-            <button className={`btn sm ${ghosts ? 'on' : ''}`} onClick={() => setGhosts(!ghosts)} style={{ width: 'fit-content' }}>Rejected proposals: {ghosts ? 'shown' : 'hidden'}</button>
-            <button className="btn sm" onClick={exportRun} style={{ width: 'fit-content' }}>⤓ Export trace JSON</button>
-          </div>
-
-          <div className="vp-stats panel">
-            <div className="vp-stats-head"><b>{bench.name}</b><span className="dim vp-stats-desc">{bench.landscape}</span></div>
+          {/* ---------- floating HUD ---------- */}
+          <div className="hud-bench glass">
+            <div className="hb-head"><b>{bench.name}</b><span>{bench.landscape}</span></div>
             <div className="vp-formula"><Tex>{bench.latex}</Tex></div>
-            <div className="vp-stats-row"><span className="k">iteration</span><b className="mono">{k} <span className="dim">/ {iters}</span></b></div>
-            {showA && <div className="vp-stats-row"><span className="aha">◆ AHA</span><b className="mono">{fmt(recA.bestFit, 4)}</b><span className="dim mono vp-vec">{fmtVec(recA.best, 3)}</span><span className="dim vp-evals">{recA.evals} evals</span></div>}
-            {showD && <div className="vp-stats-row"><span className="dbo">◆ DBO</span><b className="mono">{fmt(recD.bestFit, 4)}</b><span className="dim mono vp-vec">{fmtVec(recD.best, 3)}</span><span className="dim vp-evals">{recD.evals} evals</span></div>}
-            <div className="dim" style={{ fontSize: 11 }}>optimum: {bench.optimum}</div>
+            <div className="hb-foot"><span className="live-dot" />real traces · optimum {bench.optimum}</div>
           </div>
 
-          <div className={`vp-legend panel ${legendOpen ? '' : 'closed'}`}>
+          <div className={`hud-score glass ${mode !== 'duel' ? 'solo' : ''}`}>
+            {showA && (
+              <div className={`sb-side aha ${lead === 'AHA' ? 'lead' : ''}`}>
+                <div className="sb-name"><i />AHA<span>hummingbirds</span></div>
+                <div className="sb-val mono">{fmt(recA.bestFit, 4)}</div>
+                <div className="sb-spread" title="Population spread: mean distance to the centroid as a share of the domain. Falling = converging.">
+                  <span className="bar"><i style={{ width: `${Math.min(100, spA * 250)}%` }} /></span><span className="mono">{(spA * 100).toFixed(1)}%</span>
+                </div>
+              </div>
+            )}
+            <div className="sb-mid">
+              <div className="sb-it mono">{k}<span>/{iters}</span></div>
+              <div className="sb-prog"><i style={{ width: `${(k / iters) * 100}%` }} /></div>
+              <div className="sb-lead">{mode !== 'duel' ? 'iteration' : lead === 'tie' ? 'tied' : `${lead} leads`}</div>
+            </div>
+            {showD && (
+              <div className={`sb-side dbo ${lead === 'DBO' ? 'lead' : ''}`}>
+                <div className="sb-name"><span>dung beetles</span>DBO<i /></div>
+                <div className="sb-val mono">{fmt(recD.bestFit, 4)}</div>
+                <div className="sb-spread" title="Population spread: mean distance to the centroid as a share of the domain. Falling = converging.">
+                  <span className="mono">{(spD * 100).toFixed(1)}%</span><span className="bar"><i style={{ width: `${Math.min(100, spD * 250)}%` }} /></span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="hud-tr">
+            <div className="seg glass-seg" role="group" aria-label="Camera">
+              <button className={cam === 'auto' ? 'on' : ''} onClick={() => setCam('auto')} title="Slow automatic orbit that closes in as the swarm converges">Cinematic</button>
+              <button className={cam === 'orbit' ? 'on' : ''} onClick={() => setCam('orbit')}>Orbit</button>
+              <button className={cam === 'top' ? 'on' : ''} onClick={() => setCam('top')}>Top</button>
+              <button className={cam === 'follow' ? 'on' : ''} onClick={() => setCam('follow')} disabled={!sel} title={sel ? 'Follow the selected agent' : 'Select an agent first'}>Follow</button>
+            </div>
+            <div className="hud-row">
+              <div className="seg glass-seg" role="group" aria-label="Overlays">
+                <button className={trails ? 'on' : ''} onClick={() => setTrails(!trails)} aria-pressed={trails} title="Fading paths of the last 7 iterations">Trails</button>
+                <button className={ghosts ? 'on' : ''} onClick={() => setGhosts(!ghosts)} aria-pressed={ghosts} title="Proposals that were evaluated but not accepted">Rejected</button>
+              </div>
+              <button className="glass-btn" onClick={exportRun} title="Export trace JSON" aria-label="Export trace JSON">⤓</button>
+            </div>
+          </div>
+
+          <div className={`vp-legend glass ${legendOpen ? '' : 'closed'}`}>
             <button className="vp-legend-toggle" onClick={() => setLegendOpen(!legendOpen)} aria-expanded={legendOpen}>
               <span>Legend</span><span aria-hidden>{legendOpen ? '−' : '+'}</span>
             </button>
             {legendOpen && <>
               <div className="legend-row"><span className="swatch" style={{ background: 'var(--aha)' }} /><span><b>Hummingbird</b> · AHA food source x<sub>i</sub></span></div>
               <div className="legend-row"><span className="swatch" style={{ background: 'var(--dbo)' }} /><span><b>Beetle</b> · DBO position pX<sub>i</sub> (rollers carry a ball)</span></div>
-              <div className="legend-row"><span className="swatch" style={{ background: '#ff8b8b' }} /><span><b>Wire ghost</b> · rejected proposal</span></div>
-              <div className="legend-row"><span className="swatch" style={{ background: '#fff', borderRadius: 6 }} /><span><b>Beacon</b> · best so far · ring = known minimum</span></div>
+              <div className="legend-row"><span className="swatch trail" /><span><b>Trail</b> · last 7 moves · <b>ripple</b> = agent improved</span></div>
+              <div className="legend-row"><span className="swatch line" /><span><b>Bright line</b> · path of the best-so-far solution</span></div>
+              <div className="legend-row"><span className="swatch" style={{ background: '#fff', borderRadius: 6 }} /><span><b>Beacon</b> · best so far · white ring = known minimum</span></div>
+              {ghosts && <div className="legend-row"><span className="swatch" style={{ background: '#ff8b8b' }} /><span><b>Wire ghost</b> · rejected proposal</span></div>}
+              <div className="legend-row dim" style={{ fontSize: 10.5 }}>Click any animal to open the calculation inspector.</div>
             </>}
+          </div>
+
+          <div className="hud-dock glass">
+            <button className="dock-btn" onClick={reset} title="Reset (R)" aria-label="Reset">⏮</button>
+            <button className="dock-btn" onClick={() => stepTo(k - 1)} title="Back one iteration (←)" aria-label="Back">◀</button>
+            <button className="dock-btn play" onClick={play} title="Play/pause (Space)" aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
+            <button className="dock-btn" onClick={() => stepTo(k + 1, true)} title="Step one iteration (→)" aria-label="Step">▶|</button>
+            <input className="dock-range" type="range" min={0} max={iters} value={k} onChange={(e) => stepTo(+e.target.value)} aria-label="Timeline"
+              style={{ ['--fill' as string]: `${(k / iters) * 100}%` }} />
+            <select className="dock-select" value={speed} onChange={(e) => setSpeed(+e.target.value)} aria-label="Speed" title="Playback speed">
+              {[0.25, 0.5, 1, 2, 4, 8].map((v) => <option key={v} value={v}>{v}×</option>)}
+            </select>
+            <button className="dock-btn" onClick={() => setEpoch(epoch + 1)} title="Replay this seed (deterministic)" aria-label="Replay seed">↻</button>
+          </div>
+
+          <div className="hud-chart glass">
+            <div className="hc-title">best-so-far f <span>· log scale vs evaluations</span></div>
+            <LineChart series={series} height={84} compact markerX={showA ? recA.evals : recD.evals} xMax={n * (iters + 1) + (showA ? Math.floor(iters / (2 * n)) : 0)} />
           </div>
         </div>
         <Inspector sessions={sessions} sel={sel} k={k} open={inspOpen} setOpen={setInspOpen} />
-      </div>
-
-      <div className="lab-bottom">
-        <div className="transport">
-          <button className="icon-btn" onClick={reset} title="Reset (R)" aria-label="Reset">⏮</button>
-          <button className="icon-btn" onClick={() => stepTo(k - 1)} title="Back one iteration (←)" aria-label="Back">◀</button>
-          <button className="icon-btn big" onClick={play} title="Play/pause (Space)" aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
-          <button className="icon-btn" onClick={() => stepTo(k + 1, true)} title="Step one iteration (→)" aria-label="Step">▶|</button>
-          <div className="timeline">
-            <span className="timeline-k">it {k}</span>
-            <input type="range" min={0} max={iters} value={k} onChange={(e) => stepTo(+e.target.value)} aria-label="Timeline" />
-            <span>{iters}</span>
-          </div>
-          <label className="crumb" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>speed
-            <select value={speed} onChange={(e) => setSpeed(+e.target.value)}>{[0.25, 0.5, 1, 2, 4, 8].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
-          </label>
-          <button className="btn sm ghost" onClick={() => setEpoch(epoch + 1)} title="Re-run from the same seed (deterministic)">↻ Replay seed</button>
-        </div>
-        <div className="lab-chart"><LineChart series={series} height={96} compact markerX={showA ? recA.evals : recD.evals} xMax={n * (iters + 1) + (showA ? Math.floor(iters / (2 * n)) : 0)} /></div>
       </div>
     </main>
   );

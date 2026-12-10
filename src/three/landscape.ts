@@ -83,6 +83,7 @@ const frag = /* glsl */ `
   uniform float uTime;
   uniform float uDim;
   uniform vec2 uFade;
+  uniform float uGrid;
   varying vec2 vLocal;
   varying float vH;
   varying vec3 vN;
@@ -100,22 +101,34 @@ const frag = /* glsl */ `
   }
   void main() {
     vec3 n = normalize(vN);
+    if (!gl_FrontFacing) n = -n;
     vec3 v = normalize(cameraPosition - vW);
-    float diff = max(dot(n, normalize(uLight)), 0.0);
+    vec3 L = normalize(uLight);
+    float diff = max(dot(n, L), 0.0);
+    // hemisphere ambient: cool sky from above, warm bounce from below
+    vec3 amb = mix(vec3(0.10, 0.09, 0.07), vec3(0.20, 0.30, 0.34), n.y * 0.5 + 0.5);
+    // soft specular sheen
+    vec3 hv = normalize(L + v);
+    float spec = pow(max(dot(n, hv), 0.0), 64.0) * 0.16;
     float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+    // cavity: steep flanks slightly darker, reads as depth
+    float cav = mix(0.72, 1.0, smoothstep(0.35, 0.95, n.y));
     vec3 base = ramp(vH);
-    vec3 col = base * (0.28 + 0.85 * diff) + rim * vec3(0.15, 0.55, 0.6) * 0.6;
-    // contour lines (iso-height of displayed objective)
+    vec3 col = base * (amb + 0.92 * diff) * cav + spec * vec3(1.0, 0.95, 0.85) + rim * vec3(0.15, 0.55, 0.6) * 0.35;
+    // contour lines (iso-height of displayed objective), every 5th one stronger
     float c = vH * uContours;
     float fw = fwidth(c);
-    float line = smoothstep(fw * 1.5, 0.0, min(fract(c), 1.0 - fract(c)));
-    col = mix(col, vec3(0.75, 1.0, 0.95), line * 0.35);
+    float line = smoothstep(fw * 1.2, 0.0, min(fract(c), 1.0 - fract(c)));
+    float c5 = c / 5.0;
+    float fw5 = fwidth(c5);
+    float major = smoothstep(fw5 * 1.4, 0.0, min(fract(c5), 1.0 - fract(c5)));
+    col = mix(col, vec3(0.80, 1.0, 0.96), line * 0.22 + major * 0.28);
     // world grid
     vec2 g = vW.xz / (uSize / 10.0);
     vec2 gw = fwidth(g);
     vec2 gl = smoothstep(gw * 1.2, vec2(0.0), min(fract(g), 1.0 - fract(g)));
     float grid = max(gl.x, gl.y);
-    col = mix(col, vec3(0.5, 0.9, 1.0), grid * 0.18);
+    col = mix(col, vec3(0.5, 0.9, 1.0), grid * uGrid);
     // emissive glow in the deepest basins
     col += vec3(0.05, 0.4, 0.45) * smoothstep(0.08, 0.0, vH) * (0.6 + 0.4 * sin(uTime * 2.0));
     float a = uOpacity;
@@ -141,7 +154,7 @@ export function makeLandscapeMesh(m: LandscapeMap, res = 180, contours = 18) {
     vertexShader: vert, fragmentShader: frag,
     uniforms: {
       uSize: { value: m.size }, uContours: { value: contours }, uOpacity: { value: 1 },
-      uLight: { value: new THREE.Vector3(0.4, 1, 0.3) }, uTime: { value: 0 }, uDim: { value: 1 }, uFade: { value: new THREE.Vector2(0, 0) },
+      uLight: { value: new THREE.Vector3(0.4, 1, 0.3) }, uTime: { value: 0 }, uDim: { value: 1 }, uFade: { value: new THREE.Vector2(0, 0) }, uGrid: { value: 0.18 },
     },
     side: THREE.DoubleSide,
   });

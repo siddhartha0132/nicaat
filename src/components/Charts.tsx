@@ -121,7 +121,7 @@ export function LineChart({ series, logY = true, height = 160, xLabel = 'objecti
             <tspan fill={s.color}>●</tspan> {s.name}
           </text>
         ))}
-        {belowFloor && <text x={W - pad.r} y={H - pad.b - 4} fill="#6f7f87" fontSize="9.5" textAnchor="end">values below 1e-16 drawn at the floor</text>}
+        {belowFloor && <text x={W - pad.r - 4} y={pad.t + 9} fill="#6f7f87" fontSize="9.5" textAnchor="end">values below 1e-16 drawn at the floor</text>}
         {markerX !== undefined && <line x1={sx(markerX)} x2={sx(markerX)} y1={pad.t} y2={H - pad.b} stroke="rgba(236,230,214,0.35)" strokeDasharray="3 3" />}
         {hover !== null && (
           <g>
