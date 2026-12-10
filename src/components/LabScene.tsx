@@ -44,9 +44,9 @@ export function Landscape({ map }: { map: LandscapeMap }) {
       <Line points={[[-S, 0, S + 0.4], [S, 0, S + 0.4]]} color="#a9b4b8" lineWidth={1} />
       <Line points={[[-S - 0.4, 0, S], [-S - 0.4, 0, -S]]} color="#a9b4b8" lineWidth={1} />
       <Line points={[[-S - 0.4, 0, -S - 0.4], [-S - 0.4, map.H, -S - 0.4]]} color="#a9b4b8" lineWidth={1} />
-      <Html position={[0, 0, S + 1.1]} center className="axis-label"><span>x₁ ∈ [{lo}, {hi}] → world X</span></Html>
-      <Html position={[-S - 1.2, 0, 0]} center className="axis-label"><span>x₂ ∈ [{lo}, {hi}] → world Z</span></Html>
-      <Html position={[-S - 0.4, map.H + 0.6, -S - 0.4]} center className="axis-label"><span>{map.log ? 'log₁₀(1+f)' : 'f(x₁,x₂)'} → height</span></Html>
+      <Html zIndexRange={[10, 0]} position={[0, 0, S + 1.1]} center className="axis-label"><span>x₁ ∈ [{lo}, {hi}] → world X</span></Html>
+      <Html zIndexRange={[10, 0]} position={[-S - 1.2, 0, 0]} center className="axis-label"><span>x₂ ∈ [{lo}, {hi}] → world Z</span></Html>
+      <Html zIndexRange={[10, 0]} position={[-S - 0.4, map.H + 0.6, -S - 0.4]} center className="axis-label"><span>{map.log ? 'log₁₀(1+f)' : 'f(x₁,x₂)'} → height</span></Html>
     </group>
   );
 }
@@ -318,7 +318,7 @@ export function OptimumMarker({ map, x }: { map: LandscapeMap; x: number[] }) {
         <ringGeometry args={[0.5, 0.56, 48]} />
         <meshBasicMaterial color="#ffffff" transparent opacity={0.7} side={THREE.DoubleSide} depthWrite={false} />
       </mesh>
-      <Html center position={[0, 0.5, 0]} className="axis-label"><span>known minimum</span></Html>
+      <Html zIndexRange={[10, 0]} center position={[0, 0.5, 0]} className="axis-label"><span>known minimum</span></Html>
     </group>
   );
 }
@@ -342,7 +342,7 @@ export function DrapedRect({ map, L, U, color, label }: { map: LandscapeMap; L: 
   return (
     <group>
       <Line points={pts} color={color} lineWidth={2} dashed dashSize={0.25} gapSize={0.12} />
-      <Html position={pts[0]} className="axis-label"><span style={{ color }}>{label}</span></Html>
+      <Html zIndexRange={[10, 0]} position={pts[0]} className="axis-label"><span style={{ color }}>{label}</span></Html>
     </group>
   );
 }
@@ -377,10 +377,10 @@ export function SelectedOverlay({ map, session, k, sel }: { map: LandscapeMap; s
       {lines.map((l, i) => (
         <group key={i}>
           <Line points={l.pts} color={l.color} lineWidth={1.6} dashed dashSize={0.18} gapSize={0.1} />
-          <Html position={l.pts[1]} className="axis-label"><span style={{ color: l.color }}>{l.label}</span></Html>
+          <Html zIndexRange={[10, 0]} position={l.pts[1]} className="axis-label"><span style={{ color: l.color }}>{l.label}</span></Html>
         </group>
       ))}
-      <Html position={[P.x, P.y + 0.7, P.z]} center className="sel-label">
+      <Html zIndexRange={[10, 0]} position={[P.x, P.y + 0.7, P.z]} center className="sel-label">
         <span style={{ borderColor: color }}>{sel.algo} #{sel.agent}{ev && 'role' in ev ? ` · ${ev.role}` : ''}</span>
       </Html>
     </group>

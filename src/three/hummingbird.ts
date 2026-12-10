@@ -290,7 +290,7 @@ export class Hummingbird {
     const anchor = (name: string, parent: THREE.Object3D, p: [number, number, number]) => {
       const o = new THREE.Object3D(); o.position.set(...p); parent.add(o); this.anchors[name] = o;
     };
-    anchor('Tapered bill', this.head, [0, -0.02, 0.5]);
+    anchor('Tapered bill', this.bill, [0, -0.023, 0.38]);
     anchor('Eye & post-ocular spot', this.head, [0.1, 0.05, 0.03]);
     anchor('Iridescent gorget', this.body, [0, -0.1, 0.3]);
     anchor('Wing (primaries)', this.wings[0].pivot, [0.36, 0, -0.14]);

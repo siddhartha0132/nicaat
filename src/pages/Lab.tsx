@@ -27,7 +27,8 @@ export default function Lab() {
   const [cam, setCam] = useState<'orbit' | 'top' | 'follow'>('orbit');
   const [ghosts, setGhosts] = useState(true);
   const [sel, setSel] = useState<Sel | null>(null);
-  const [inspOpen, setInspOpen] = useState(true);
+  const [inspOpen, setInspOpen] = useState(() => window.innerWidth >= 1000);
+  const [legendOpen, setLegendOpen] = useState(() => window.innerWidth >= 1280 && window.innerHeight >= 700);
   const [k, setK] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -102,8 +103,8 @@ export default function Lab() {
   return (
     <main className="lab">
       <div className="lab-top">
-        <span className="crumb">Lab 01 / <b>Benchmark landscapes</b></span>
-        <span className="tag real"><span className="dot" />Mathematical mode · real traces</span>
+        <span className="crumb"><span className="hide-md">Lab 01 / </span><b>Benchmark landscapes</b></span>
+        <span className="tag real hide-md"><span className="dot" />Mathematical mode · real traces</span>
         <select value={fn} onChange={(e) => setFn(e.target.value)} aria-label="Benchmark function">
           {BENCHMARKS.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
@@ -160,19 +161,24 @@ export default function Lab() {
           </div>
 
           <div className="vp-stats panel">
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span className="k">{bench.name}</span><span className="dim">{bench.landscape}</span></div>
-            <div><span className="k">iteration</span> <b className="mono">{k}</b> / {iters}</div>
-            {showA && <div><span className="aha">◆ AHA</span> best <b className="mono">{fmt(recA.bestFit, 4)}</b> <span className="dim mono">{fmtVec(recA.best, 3)}</span> <span className="dim">· {recA.evals} evals</span></div>}
-            {showD && <div><span className="dbo">◆ DBO</span> best <b className="mono">{fmt(recD.bestFit, 4)}</b> <span className="dim mono">{fmtVec(recD.best, 3)}</span> <span className="dim">· {recD.evals} evals</span></div>}
+            <div className="vp-stats-head"><b>{bench.name}</b><span className="dim vp-stats-desc">{bench.landscape}</span></div>
+            <div className="vp-formula"><Tex>{bench.latex}</Tex></div>
+            <div className="vp-stats-row"><span className="k">iteration</span><b className="mono">{k} <span className="dim">/ {iters}</span></b></div>
+            {showA && <div className="vp-stats-row"><span className="aha">◆ AHA</span><b className="mono">{fmt(recA.bestFit, 4)}</b><span className="dim mono vp-vec">{fmtVec(recA.best, 3)}</span><span className="dim vp-evals">{recA.evals} evals</span></div>}
+            {showD && <div className="vp-stats-row"><span className="dbo">◆ DBO</span><b className="mono">{fmt(recD.bestFit, 4)}</b><span className="dim mono vp-vec">{fmtVec(recD.best, 3)}</span><span className="dim vp-evals">{recD.evals} evals</span></div>}
             <div className="dim" style={{ fontSize: 11 }}>optimum: {bench.optimum}</div>
           </div>
 
-          <div className="vp-legend panel">
-            <Tex>{bench.latex}</Tex>
-            <div className="legend-row"><span className="swatch" style={{ background: 'var(--aha)' }} /><span>Hummingbird = AHA food source x<sub>i</sub> (ring = ground anchor)</span></div>
-            <div className="legend-row"><span className="swatch" style={{ background: 'var(--dbo)' }} /><span>Beetle = DBO personal best pX<sub>i</sub>; rollers carry balls</span></div>
-            <div className="legend-row"><span className="swatch" style={{ background: '#ff8b8b' }} /><span>Wire ghost = rejected proposal (agent did not move)</span></div>
-            <div className="legend-row"><span className="swatch" style={{ background: '#fff', borderRadius: 6 }} /><span>Beacon = best-so-far · white ring = known minimum</span></div>
+          <div className={`vp-legend panel ${legendOpen ? '' : 'closed'}`}>
+            <button className="vp-legend-toggle" onClick={() => setLegendOpen(!legendOpen)} aria-expanded={legendOpen}>
+              <span>Legend</span><span aria-hidden>{legendOpen ? '−' : '+'}</span>
+            </button>
+            {legendOpen && <>
+              <div className="legend-row"><span className="swatch" style={{ background: 'var(--aha)' }} /><span><b>Hummingbird</b> · AHA food source x<sub>i</sub></span></div>
+              <div className="legend-row"><span className="swatch" style={{ background: 'var(--dbo)' }} /><span><b>Beetle</b> · DBO position pX<sub>i</sub> (rollers carry a ball)</span></div>
+              <div className="legend-row"><span className="swatch" style={{ background: '#ff8b8b' }} /><span><b>Wire ghost</b> · rejected proposal</span></div>
+              <div className="legend-row"><span className="swatch" style={{ background: '#fff', borderRadius: 6 }} /><span><b>Beacon</b> · best so far · ring = known minimum</span></div>
+            </>}
           </div>
         </div>
         <Inspector sessions={sessions} sel={sel} k={k} open={inspOpen} setOpen={setInspOpen} />
@@ -185,7 +191,7 @@ export default function Lab() {
           <button className="icon-btn big" onClick={play} title="Play/pause (Space)" aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
           <button className="icon-btn" onClick={() => stepTo(k + 1, true)} title="Step one iteration (→)" aria-label="Step">▶|</button>
           <div className="timeline">
-            <span>it {k}</span>
+            <span className="timeline-k">it {k}</span>
             <input type="range" min={0} max={iters} value={k} onChange={(e) => stepTo(+e.target.value)} aria-label="Timeline" />
             <span>{iters}</span>
           </div>
@@ -194,7 +200,7 @@ export default function Lab() {
           </label>
           <button className="btn sm ghost" onClick={() => setEpoch(epoch + 1)} title="Re-run from the same seed (deterministic)">↻ Replay seed</button>
         </div>
-        <LineChart series={series} height={112} compact markerX={showA ? recA.evals : recD.evals} />
+        <div className="lab-chart"><LineChart series={series} height={96} compact markerX={showA ? recA.evals : recD.evals} xMax={n * (iters + 1) + (showA ? Math.floor(iters / (2 * n)) : 0)} /></div>
       </div>
     </main>
   );

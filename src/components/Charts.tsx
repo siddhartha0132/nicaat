@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 /** Validated chart palette (dark surface #0b1520): teal / amber, CVD ΔE ≥ 15. */
 export const SERIES = { AHA: '#2bb5a7', DBO: '#d0861c' } as const;
@@ -17,12 +17,32 @@ const fmtTick = (v: number) => {
   return +v.toPrecision(3) + '';
 };
 
-export function LineChart({ series, logY = true, height = 160, xLabel = 'objective evaluations', yLabel = 'best-so-far f', markerX, compact = false }: {
+/** Round tick step: 1, 2, 2.5 or 5 times a power of ten. */
+const niceStep = (span: number, count: number) => {
+  const raw = span / Math.max(1, count);
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / mag;
+  return (f < 1.5 ? 1 : f < 2.25 ? 2 : f < 3.5 ? 2.5 : f < 7.5 ? 5 : 10) * mag;
+};
+
+export function LineChart({ series, logY = true, height = 160, xLabel = 'objective evaluations', yLabel = 'best-so-far f', markerX, compact = false, xMax }: {
   series: Series[]; logY?: boolean; height?: number; xLabel?: string; yLabel?: string; markerX?: number; compact?: boolean;
+  /** Fix the right end of the x axis (e.g. the full budget) so the chart doesn't rescale while it fills. */
+  xMax?: number;
 }) {
   const ref = useRef<SVGSVGElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
-  const W = 600;
+  const [boxW, setBoxW] = useState(600);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w > 0) setBoxW(w); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // draw at the real pixel width so text never scales
+  const W = Math.max(240, boxW);
   const H = height;
   const pad = { l: compact ? 44 : 54, r: 64, t: 10, b: compact ? 24 : 34 };
   const floor = 1e-16;
@@ -37,11 +57,12 @@ export function LineChart({ series, logY = true, height = 160, xLabel = 'objecti
     }
     if (!Number.isFinite(x0)) return null;
     if (y1 - y0 < 1e-9) { y0 -= 1; y1 += 1; }
+    if (xMax !== undefined && xMax > x1) x1 = xMax;
     if (x1 === x0) x1 = x0 + 1;
     return { x0, x1, y0: logY ? Math.floor(y0) : y0, y1: logY ? Math.ceil(y1) : y1 + (y1 - y0) * 0.05 };
-  }, [series, logY]);
+  }, [series, logY, xMax]);
 
-  if (!dom) return <div className="dim" style={{ fontSize: 12, height }}>No data yet.</div>;
+  if (!dom) return <div ref={box} className="dim" style={{ fontSize: 12, height }}>No data yet.</div>;
   const sx = (x: number) => pad.l + ((x - dom.x0) / (dom.x1 - dom.x0)) * (W - pad.l - pad.r);
   const sy = (y: number) => pad.t + (1 - (tY(y) - dom.y0) / (dom.y1 - dom.y0)) * (H - pad.t - pad.b);
   const yTicks: number[] = [];
@@ -49,7 +70,11 @@ export function LineChart({ series, logY = true, height = 160, xLabel = 'objecti
     const step = Math.max(1, Math.ceil((dom.y1 - dom.y0) / 5));
     for (let e = dom.y0; e <= dom.y1; e += step) yTicks.push(10 ** e);
   } else for (let k = 0; k <= 4; k++) yTicks.push(dom.y0 + ((dom.y1 - dom.y0) * k) / 4);
-  const xTicks = Array.from({ length: 5 }, (_, k) => dom.x0 + ((dom.x1 - dom.x0) * k) / 4);
+  const xTicks: number[] = [];
+  {
+    const step = Math.max(1, niceStep(dom.x1 - dom.x0, Math.max(3, Math.min(8, Math.floor((W - pad.l - pad.r) / 90)))));
+    for (let v = Math.ceil(dom.x0 / step) * step; v <= dom.x1 + 1e-9; v += step) xTicks.push(v);
+  }
 
   const path = (pts: [number, number][]) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${sx(x).toFixed(1)},${sy(y).toFixed(1)}`).join('');
   const bandPath = (b: [number, number, number][]) =>
@@ -74,7 +99,7 @@ export function LineChart({ series, logY = true, height = 160, xLabel = 'objecti
   for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 13) ends[i].y = ends[i - 1].y + 13;
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div ref={box} style={{ position: 'relative' }}>
       <svg ref={ref} viewBox={`0 0 ${W} ${H}`} width="100%" height={H} onMouseMove={onMove} onMouseLeave={() => setHover(null)} role="img"
         aria-label={`${yLabel} versus ${xLabel}${logY ? ' (log scale)' : ''}: ${series.map((s) => `${s.name} final ${s.points.length ? fmtTick(s.points[s.points.length - 1][1]) : 'n/a'}`).join(', ')}`}>
         {yTicks.map((v, i) => (
@@ -84,11 +109,11 @@ export function LineChart({ series, logY = true, height = 160, xLabel = 'objecti
           </g>
         ))}
         {xTicks.map((v, i) => (
-          <text key={i} x={sx(v)} y={H - pad.b + 13} fill="#6f7f87" fontSize="10" textAnchor="middle">{Math.round(v)}</text>
+          <text key={i} x={sx(v)} y={H - pad.b + 13} fill="#6f7f87" fontSize="10" textAnchor="middle">{v >= 1e4 ? `${+(v / 1000).toFixed(1)}k` : Math.round(v)}</text>
         ))}
         <line x1={pad.l} x2={W - pad.r} y1={H - pad.b} y2={H - pad.b} stroke="rgba(160,200,210,0.25)" />
         {!compact && <text x={(pad.l + W - pad.r) / 2} y={H - 4} fill="#6f7f87" fontSize="10" textAnchor="middle">{xLabel}</text>}
-        <text x={10} y={pad.t + 4} fill="#6f7f87" fontSize="10" transform={`rotate(-90 10 ${pad.t + 4})`} textAnchor="end">{yLabel}{logY ? ' (log)' : ''}</text>
+        <text x={10} y={pad.t + 4} fill="#6f7f87" fontSize="10" transform={`rotate(-90 10 ${pad.t + 4})`} textAnchor="end">{compact ? 'f' : yLabel}{logY ? ' (log)' : ''}</text>
         {series.map((s) => s.band && <path key={s.name + 'b'} d={bandPath(s.band)} fill={s.color} opacity={0.16} />)}
         {series.map((s) => <path key={s.name} d={path(s.points)} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" />)}
         {ends.map(({ s, y }) => (

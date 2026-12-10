@@ -1,5 +1,5 @@
 import { Html, Line, OrbitControls } from '@react-three/drei';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { LineChart, SERIES } from '../components/Charts';
@@ -17,6 +17,24 @@ const H = WORLD / 2;
 const w3 = (p: [number, number], y = 0) => new THREE.Vector3(p[0] - H, y, p[1] - H);
 
 /* ------------------------------------------------------------ world */
+
+/** Place the camera so the whole board fits the viewport at any aspect ratio (re-runs on resize only). */
+function FitBoard() {
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
+  const size = useThree((s) => s.size);
+  useEffect(() => {
+    const aspect = size.width / Math.max(1, size.height);
+    const halfV = THREE.MathUtils.degToRad(camera.fov / 2);
+    const halfH = Math.atan(Math.tan(halfV) * aspect);
+    // board seen at ~50° elevation: its projected half-extent is ~11.6 deep and ~12.4 wide (incl. trees)
+    const dist = Math.max(11.6 / Math.tan(halfV), 12.4 / Math.tan(halfH)) * 0.86;
+    const dir = new THREE.Vector3(0, 0.78, 0.63).normalize();
+    camera.position.copy(dir.multiplyScalar(dist)).add(new THREE.Vector3(0, 0, 0.9));
+    camera.lookAt(0, 0, 0.9);
+    camera.updateProjectionMatrix();
+  }, [camera, size.width, size.height]);
+  return null;
+}
 
 function ObstacleMesh({ o, idx, margin, onErase, tool }: { o: Obstacle; idx: number; margin: number; onErase: (i: number) => void; tool: Tool }) {
   const obj = useMemo(() => {
@@ -88,12 +106,12 @@ function StartGoal({ env }: { env: PathEnv }) {
       <group position={w3(env.start)}>
         <mesh position-y={0.6}><cylinderGeometry args={[0.04, 0.04, 1.2, 8]} /><meshStandardMaterial color="#cfd8dc" /></mesh>
         <mesh rotation-x={-Math.PI / 2} position-y={0.03}><ringGeometry args={[0.3, 0.42, 32]} /><meshBasicMaterial color="#7be0a0" side={THREE.DoubleSide} /></mesh>
-        <Html position={[0, 1.5, 0]} center className="axis-label"><span>start</span></Html>
+        <Html zIndexRange={[10, 0]} position={[0, 1.5, 0]} center className="axis-label"><span>start</span></Html>
       </group>
       <group position={w3(env.goal)}>
         <primitive object={bloom} position-y={0.05} />
         <mesh rotation-x={-Math.PI / 2} position-y={0.03}><ringGeometry args={[0.3, 0.42, 32]} /><meshBasicMaterial color="#ffd23a" side={THREE.DoubleSide} /></mesh>
-        <Html position={[0, 1.5, 0]} center className="axis-label"><span>goal</span></Html>
+        <Html zIndexRange={[10, 0]} position={[0, 1.5, 0]} center className="axis-label"><span>goal</span></Html>
       </group>
     </>
   );
@@ -132,7 +150,7 @@ function BestRoute({ ev, color, y, label }: { ev: PathEval; color: string; y: nu
       {pts.slice(1, -1).map((p, i) => (
         <mesh key={i} position={p}><sphereGeometry args={[0.1, 12, 8]} /><meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.8} /></mesh>
       ))}
-      <Html position={pts[Math.floor(pts.length / 2)]} className="axis-label"><span style={{ color: ev.feasible ? color : '#ff6b6b' }}>{label}{ev.feasible ? '' : ' (INFEASIBLE)'}</span></Html>
+      <Html zIndexRange={[10, 0]} position={pts[Math.floor(pts.length / 2)]} className="axis-label"><span style={{ color: ev.feasible ? color : '#ff6b6b' }}>{label}{ev.feasible ? '' : ' (INFEASIBLE)'}</span></Html>
     </group>
   );
 }
@@ -219,6 +237,7 @@ export default function PathLab() {
   const [mapId, setMapId] = useState('forest');
   const [env, setEnv] = useState<PathEnv>(() => makeEnv('forest'));
   const [tool, setTool] = useState<Tool>('view');
+  const [legendOpen, setLegendOpen] = useState(() => window.innerWidth >= 1280);
   const [mode, setMode] = useState<PathMode>('shortest');
   const [weights, setWeights] = useState<PathWeights>({ wL: 1, wS: 0.4, wC: 0.5 });
   const [K, setK] = useState(6);
@@ -277,8 +296,8 @@ export default function PathLab() {
   return (
     <main className="page">
       <div className="lab-top" style={{ position: 'sticky', top: 54, zIndex: 5 }}>
-        <span className="crumb">Lab 02 / <b>Intelligent path planning</b></span>
-        <span className="tag real"><span className="dot" />real paired optimisation</span>
+        <span className="crumb"><span className="hide-md">Lab 02 / </span><b>Intelligent path planning</b></span>
+        <span className="tag real hide-md"><span className="dot" />real paired optimisation</span>
         <select value={mapId} onChange={(e) => setMapId(e.target.value)} aria-label="Map">{MAPS.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
         <div className="seg" role="group" aria-label="Objective">
           <button className={mode === 'shortest' ? 'on' : ''} onClick={() => { setMode('shortest'); setSessions(null); }}>Shortest feasible</button>
@@ -298,7 +317,7 @@ export default function PathLab() {
         {done && <button className="btn sm" onClick={() => setPlay(play + 1)}>↻ Replay routes</button>}
       </div>
 
-      <div style={{ position: 'relative', height: '64vh', minHeight: 440 }}>
+      <div className="path-vp" style={{ position: 'relative', height: 'calc(100svh - 150px)', minHeight: 460, maxHeight: 900 }}>
         <Canvas shadows="percentage" dpr={[1, 1.6]} camera={{ position: [0, 17, 17], fov: 42 }}>
           <Suspense fallback={null}>
             <color attach="background" args={['#070d10']} />
@@ -311,6 +330,7 @@ export default function PathLab() {
             {env.obstacles.map((o, i) => (
               <ObstacleMesh key={`${mapId}-${i}-${o.x.toFixed(2)}`} o={o} idx={i} margin={env.margin} tool={tool} onErase={(j) => editEnv({ ...env, obstacles: env.obstacles.filter((_, q) => q !== j) })} />
             ))}
+            <FitBoard />
             <StartGoal env={env} />
             {baseline && <Line points={baseline.points.map((p) => w3(p, 0.04))} color="#ece6d6" lineWidth={1.5} dashed dashSize={0.2} gapSize={0.15} />}
             {sessions && <PopulationPaths session={sessions.aha} env={env} mode={mode} weights={weights} color="#37d3c3" version={version} />}
@@ -319,16 +339,21 @@ export default function PathLab() {
             {bestD && <BestRoute ev={bestD} color="#f2a93b" y={0.16} label="DBO best" />}
             <RouteTravellers aha={done ? bestA : null} dbo={done ? bestD : null} play={play} />
             <Driver sessions={sessions} target={iters} onTick={() => setVersion((v) => v + 1)} timing={timing} />
-            <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI * 0.47} target={[0, 0, 0]} enableRotate={tool === 'view' || tool === 'erase'} />
+            <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI * 0.47} target={[0, 0, 0.9]} enableRotate={tool === 'view' || tool === 'erase'} />
             <Post bloom={0.45} threshold={0.8} vignette={0.5} />
           </Suspense>
         </Canvas>
-        <div className="vp-legend panel">
-          <div className="legend-row"><span className="swatch" style={{ background: 'var(--aha)' }} /><span>AHA candidate routes (thin) and best route (thick)</span></div>
-          <div className="legend-row"><span className="swatch" style={{ background: 'var(--dbo)' }} /><span>DBO candidate routes and best route</span></div>
-          <div className="legend-row"><span className="swatch" style={{ background: '#ece6d6' }} /><span>A* baseline on a 0.25 grid, 8-connected (dashed)</span></div>
-          <div className="legend-row"><span className="swatch" style={{ background: '#ff6b6b' }} /><span>Safety margin (inflated obstacle) · dark red = infeasible candidate</span></div>
-          <div className="dim" style={{ fontSize: 11 }}>Hummingbird and beetle replay their algorithm's best feasible route. Both obey the same 2D constraints, so the bird does not fly over obstacles.</div>
+        <div className={`vp-legend panel ${legendOpen ? '' : 'closed'}`}>
+          <button className="vp-legend-toggle" onClick={() => setLegendOpen(!legendOpen)} aria-expanded={legendOpen}>
+            <span>Legend</span><span aria-hidden>{legendOpen ? '−' : '+'}</span>
+          </button>
+          {legendOpen && <>
+            <div className="legend-row"><span className="swatch" style={{ background: 'var(--aha)' }} /><span><b>AHA</b> · candidates (thin), best route (thick)</span></div>
+            <div className="legend-row"><span className="swatch" style={{ background: 'var(--dbo)' }} /><span><b>DBO</b> · candidates (thin), best route (thick)</span></div>
+            <div className="legend-row"><span className="swatch" style={{ background: '#ece6d6' }} /><span><b>A*</b> · grid baseline, 0.25 cells (dashed)</span></div>
+            <div className="legend-row"><span className="swatch" style={{ background: '#ff6b6b' }} /><span><b>Red ring</b> · safety margin · dark red = infeasible</span></div>
+            <div className="dim" style={{ fontSize: 11, lineHeight: 1.4 }}>The animals replay each algorithm's best feasible route under the same 2D constraints.</div>
+          </>}
         </div>
         {sessions && (
           <div className="vp-stats panel">
